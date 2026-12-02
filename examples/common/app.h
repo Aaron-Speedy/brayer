@@ -480,7 +480,7 @@ static br_light app_hdr_env(app *a, char const *name, float intensity, float rot
     br_env_set(a->e, &(br_envdesc){.kind = BR_ENV_IMAGE, .pixels = px, .width = w, .height = h, .intensity = intensity,
                                    .rotation = rotation});
     free(px);
-    if (e[0] + e[1] + e[2] < 1e-3) return none;
+    if (e[0] + e[1] + e[2] < 1e-3 || sun_scale <= 0) return none;   // (0: the sun is only taken out)
     // the sun's direction from its pixel (brayer's equirect mapping, rotated)
     float u = ((best % w) + 0.5f) / w, v = ((best / w) + 0.5f) / h;
     float phi = (u - 0.5f) * 2 * (float)M_PI, th = v * (float)M_PI;
