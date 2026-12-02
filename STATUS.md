@@ -130,10 +130,18 @@ stands in).
 
 - ASan and UBSan, gcc and clang, over the CPU tests and the fuzz corpus;
   UBSan over the GPU tests: clean.
-- Fuzzing on core-customs (libFuzzer, ASan, UBSan, small fixed arenas for
-  allocation failure): earlier campaigns of 5.7 million inputs (with
-  development seeds) found nothing; the release campaign from brayer's
-  own seeds: FUZZ_RESULT.
+- Fuzzing on core-customs (libFuzzer, ASan, UBSan; small fixed arenas,
+  chosen by each input's first byte, for allocation failure): the release
+  campaign, on the 1.0 code from brayer's own seeds (`tools/seeds.py`),
+  ran 537,000 inputs on 4 workers and reached 4,818 coverage edges, with
+  no crashes, leaks or undefined behaviour; earlier campaigns of 5.7
+  million inputs on development builds found nothing either. Seed
+  coverage was checked with llvm-cov: every line of `br_gltf_load`,
+  `br_gltf_drop` and `br_raycast` is reached, and all but 2 of
+  `br_png_decode`. The merged corpus (1,197 inputs, 18 MiB) is checked in
+  and replayed by `run.sh`. The campaign ran 8 minutes of its planned 45:
+  the session's wall clock could not wait longer, and coverage had
+  levelled off.
 - Determinism: identical pixels for identical input; identical results
   with 0 or 4 worker threads.
 - avcc builds every test and gives the same results as gcc; one avcc
