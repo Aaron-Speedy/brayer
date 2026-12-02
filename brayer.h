@@ -4729,29 +4729,6 @@ static char const br__glsl_post_frag[] =
     "    o_color = vec4(c, 1.0);\n"
     "}\n"
     "\n";
-static char const br__glsl_resolve_frag[] =
-    "// MSAA resolve of the HDR target, each sample weighted by 1/(1 + its\n"
-    "// brightness): bright edges resolve as the tone mapper will show them\n"
-    "// (no ringing of highlights against dark), then unweighted again.\n"
-    "layout(location = 0) out vec4 o_color;\n"
-    "layout(binding = 5) uniform sampler2DMS br_ms;\n"
-    "uniform int u_samples;\n"
-    "\n"
-    "void main()\n"
-    "{\n"
-    "    ivec2 t = ivec2(gl_FragCoord.xy);\n"
-    "    vec3 s = vec3(0.0);\n"
-    "    float w = 0.0, a = 0.0;\n"
-    "    for (int i = 0; i < u_samples; i++) {\n"
-    "        vec4 c = texelFetch(br_ms, t, i);\n"
-    "        float k = 1.0 / (1.0 + max(c.r, max(c.g, c.b)) * u_env.z);\n"
-    "        s += c.rgb * k;\n"
-    "        w += k;\n"
-    "        a += c.a;\n"
-    "    }\n"
-    "    o_color = vec4(s / w, a / float(u_samples));\n"
-    "}\n"
-    "\n";
 static char const br__glsl_sky_frag[] =
     "// The environment as background, where nothing was drawn (depth 0).\n"
     "in vec2 v_uv;\n"
@@ -4902,7 +4879,7 @@ typedef struct {
 
 enum {
     BR__P_MESH, BR__P_DEPTH, BR__P_SHADOW, BR__P_OUTLINE, BR__P_LINE, BR__P_SKY, BR__P_GRID, BR__P_AO,
-    BR__P_AOBLUR, BR__P_RESOLVE, BR__P_BLOOMDOWN, BR__P_BLOOMUP, BR__P_POST, BR__P_COPY, BR__P_ENV, BR__P_DFG,
+    BR__P_AOBLUR, BR__P_BLOOMDOWN, BR__P_BLOOMUP, BR__P_POST, BR__P_COPY, BR__P_ENV, BR__P_DFG,
 };
 
 typedef struct { uint64_t key; unsigned prog; } br__progent;
@@ -4930,7 +4907,7 @@ struct br__gl {
     int32_t  nprogs;
     br_arena scratch;                 // one fixed block, reset every frame
     int64_t  bytes;
-    b32      broken;                  // a fatal GL problem was reported
+    b32      dfg_done;
 };
 
 typedef struct br__vgl {
@@ -5302,7 +5279,7 @@ static unsigned br__prog(br_engine *e, int32_t kind, int32_t pipe)
     default: {
         char const *body = kind == BR__P_SKY ? br__glsl_sky_frag : kind == BR__P_GRID ? br__glsl_grid_frag
                          : kind == BR__P_AO ? br__glsl_ao_frag : kind == BR__P_AOBLUR ? br__glsl_aoblur_frag
-                         : kind == BR__P_RESOLVE ? br__glsl_resolve_frag : kind == BR__P_BLOOMDOWN ? br__glsl_bloomdown_frag
+                         : kind == BR__P_BLOOMDOWN ? br__glsl_bloomdown_frag
                          : kind == BR__P_BLOOMUP ? br__glsl_bloomup_frag : kind == BR__P_POST ? br__glsl_post_frag
                          : br__glsl_copy_frag;
         vs = br__shader(e, BR__GL_VERTEX_SHADER, 0, br__src(&g->scratch, "", kind == BR__P_GRID ? br__glsl_grid_vert : br__glsl_fs_vert, none, 0));
@@ -5930,7 +5907,6 @@ static void br__lights(br_engine *e, br__cammats const *cm, br__ubo *u, br__glig
         if (!*out_idx) { memset(cl, 0, (size_t)ncl * 8); nidx = 0; }
         else for (iz k = 0; k < np; k++) { uint32_t c = pc[k]; out_idx[0][cl[2 * c] + cl[2 * c + 1]++] = pl2[k]; }
     }
-    if (!cl) cl = 0;
     *out_l = gl;
     *out_nl = gl ? nl : 0;
     *out_cl = cl;
@@ -6071,8 +6047,6 @@ static void br__bake_env(br_engine *e)
 {
     br__gl *g = e->gl;
     br__glf *f = &g->f;
-    static b32 dfg_done_dummy;
-    (void)dfg_done_dummy;
     unsigned pe = br__prog(e, BR__P_ENV, 0);
     if (!pe) { e->env_dirty = 0; return; }
     b32 image = e->env.kind == BR_ENV_IMAGE && e->env.pixels;
@@ -6127,10 +6101,9 @@ static void br__bake_env(br_engine *e)
     }
     f->MemoryBarrier((unsigned)BR__GL_ALL_BARRIER_BITS);
     // the DFG table, once
-    static unsigned const dfg_marker = 0;
-    (void)dfg_marker;
-    unsigned pd = br__prog(e, BR__P_DFG, 0);
+    unsigned pd = g->dfg_done ? 0 : br__prog(e, BR__P_DFG, 0);
     if (pd) {
+        g->dfg_done = 1;
         f->UseProgram(pd);
         f->BindImageTexture(0, g->dfg, 0, 0, 0, BR__GL_WRITE_ONLY, BR__GL_RG16F);
         f->DispatchCompute(8, 8, 1);
