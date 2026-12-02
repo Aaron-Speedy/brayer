@@ -423,6 +423,9 @@ typedef struct {
 br_matdesc br_mat_defaults(void);  // the defaults, filled in
 br_mat     br_mat_make(br_engine *, br_matdesc const *);
 void       br_mat_set(br_engine *, br_mat, br_matdesc const *);
+// A material's description, with defaults filled in (since 1.1): change
+// what differs and give it back to br_mat_set. Zeroed for a stale handle.
+br_matdesc br_mat_get(br_engine *, br_mat);
 void       br_mat_drop(br_engine *, br_mat);
 
 // Custom material code, GLSL 4.50, compiled into brayer's shaders. surface
@@ -585,6 +588,8 @@ typedef struct {
 } br_lightdesc;
 br_light br_light_make(br_engine *, br_lightdesc const *);
 void     br_light_set(br_engine *, br_light, br_lightdesc const *);
+// A light's description (since 1.1); zeroed for a stale handle.
+br_lightdesc br_light_get(br_engine *, br_light);
 void     br_light_drop(br_engine *, br_light);
 
 // The light from all around: a procedural sky (zenith to horizon to
@@ -2409,6 +2414,14 @@ void br_mat_set(br_engine *e, br_mat m, br_matdesc const *d)
     e->drawable_dirty = 1;
 }
 
+br_matdesc br_mat_get(br_engine *e, br_mat m)
+{
+    br_matdesc z;
+    memset(&z, 0, sizeof z);
+    int32_t s = br__res(e, &e->mats, m.id, "br_mat_get: stale material");
+    return s < 0 ? z : e->matv[s].d;
+}
+
 void br_mat_drop(br_engine *e, br_mat m)
 {
     int32_t s = br__res(e, &e->mats, m.id, "br_mat_drop: stale material");
@@ -3342,6 +3355,14 @@ void br_light_set(br_engine *e, br_light l, br_lightdesc const *d)
     if (s < 0 || !d) return;
     e->lightv[s].d = *d;
     e->version++;
+}
+
+br_lightdesc br_light_get(br_engine *e, br_light l)
+{
+    br_lightdesc z;
+    memset(&z, 0, sizeof z);
+    int32_t s = br__res(e, &e->lights, l.id, "br_light_get: stale light");
+    return s < 0 ? z : e->lightv[s].d;
 }
 
 void br_light_drop(br_engine *e, br_light l)
@@ -7194,9 +7215,11 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             f->BindTextureUnit(4, g->hdr_tex);
             f->BindTextureUnit(5, g->nbloom ? g->bloom_tex[0] : g->hdr_tex);
             f->BindTextureUnit(6, g->mask_tex ? g->mask_tex : G->dummy_ao);
-            // refinement: a running average, frame k weighted 1/(k+1)
+            // refinement: a running average, frame k weighted 1/(k+1); the
+            // first frame replaces what was there rather than blending with
+            // it (0 times a NaN left in a new texture is still NaN)
             float a = 1.0f / (float)(v->refine + 1);
-            f->Enable(BR__GL_BLEND);
+            if (v->refine > 0) f->Enable(BR__GL_BLEND);
             f->BlendColor(0, 0, 0, a);
             f->BlendFunc(BR__GL_CONSTANT_ALPHA, BR__GL_ONE_MINUS_CONSTANT_ALPHA);
             br__fullscreen(e, pp);

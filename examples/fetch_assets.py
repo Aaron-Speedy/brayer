@@ -24,7 +24,7 @@ MODELS = [  # glTF, 1k textures
     # still life
     'brass_vase_03', 'ceramic_vase_02', 'antique_ceramic_vase_01', 'wooden_bowl_01', 'food_apple_01',
     'lemon', 'food_pomegranate_01', 'food_pears_asian_01', 'brass_candleholders', 'book_encyclopedia_set_01',
-    'WoodenTable_02',
+    'WoodenTable_02', 'dining_table', 'round_wooden_table_01',
     # showroom
     'bronze_ray_statue', 'vintage_microscope', 'Camera_01', 'brass_goblets',
     # night alley
@@ -33,6 +33,9 @@ MODELS = [  # glTF, 1k textures
     'power_box_01', 'Barrel_02', 'modular_industrial_pipes_01',
     # viewer (default model)
     'drill_press_01',
+]
+TEXTURES = [   # 1k: color, normals (OpenGL), and occlusion-roughness-metal
+    'large_sandstone_blocks_01', 'clay_plaster', 'rough_linen', 'concrete_tiles', 'cobblestone_floor_08',
 ]
 STB = [
     ('stb_image.h', 'https://raw.githubusercontent.com/nothings/stb/master/stb_image.h'),
@@ -70,6 +73,12 @@ def main():
         get(g['url'], os.path.join(d, name + '.gltf'))
         for rel, inc in g.get('include', {}).items():
             get(inc['url'], os.path.join(d, rel))
+    print('textures (Poly Haven, CC0)')
+    for name in TEXTURES:
+        f = files(name)
+        d = os.path.join(assets, 'textures', name)
+        for key, short in (('Diffuse', 'diff'), ('nor_gl', 'nor_gl'), ('arm', 'arm')):
+            get(f[key]['1k']['jpg']['url'], os.path.join(d, '%s_%s_1k.jpg' % (name, short)))
     print('done')
 
 if __name__ == '__main__':

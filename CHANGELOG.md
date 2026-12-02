@@ -13,7 +13,15 @@ Added (compatible with 1.0):
   picture unchanged; any non-zero value implies `BR_HDR`.
 - `br_view_camera_path`: the camera follows Catmull-Rom curves through
   keys, optionally looping; the engine animates it and `br_wake` knows.
+- `br_mat_get` and `br_light_get`: a material's or light's description,
+  to change and set again.
 - `examples/`: demo programs and a launcher (see the README).
+
+Fixed:
+
+- Refinement: the first frame blended with whatever a new accumulation
+  texture held, so a NaN left there by the driver (seen at some sizes)
+  could take out a whole color channel for good. It now replaces it.
 
 ## 1.0.0
 
