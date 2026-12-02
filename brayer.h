@@ -3530,6 +3530,7 @@ int32_t br_raycast(br_engine *e, br_v3 o, br_v3 d, uint32_t layers, br_hit *hit)
     br_v3 bn = br__v3(0, 1, 0);
     if (!layers) layers = ~0u;
     for (int32_t k = 0; k < e->ndrawable; k++) {
+        if ((k & 63) == 0 && !br__ray_box(o, inv, e->blo[k / 64], e->bhi[k / 64], best)) { k += 63; continue; }
         int32_t i = (int32_t)e->drawable[k];
         if (e->hidden[i] || (e->flags[i] & BR_NO_PICK) || !(e->layers[i] & layers)) continue;
         if (!br__ray_box(o, inv, e->wlo[i], e->whi[i], best)) continue;
@@ -7541,50 +7542,132 @@ static uint32_t br__crc(uint32_t c, uint8_t const *p, iz n)
 
 static void br__be32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 
-// Filtered with "up" where it helps nothing: stored deflate blocks, so
-// the writer stays tiny; files are about the raw size.
+// Deflate for the PNG writer: one fixed-Huffman block, matches found
+// through a hash of the next three bytes (one candidate, the latest).
+typedef struct { uint8_t *p; iz n, cap; uint32_t bits; int nb; } br__bw;
+
+static void br__put(br__bw *w, uint32_t v, int n)   // LSB first
+{
+    w->bits |= v << w->nb;
+    w->nb += n;
+    while (w->nb >= 8) {
+        if (w->n < w->cap) w->p[w->n] = (uint8_t)w->bits;
+        w->n++;
+        w->bits >>= 8;
+        w->nb -= 8;
+    }
+}
+
+static void br__puth(br__bw *w, uint32_t code, int n)   // Huffman codes, MSB first
+{
+    uint32_t r = 0;
+    for (int i = 0; i < n; i++) r |= ((code >> i) & 1) << (n - 1 - i);
+    br__put(w, r, n);
+}
+
+static void br__lit(br__bw *w, int c)
+{
+    if (c < 144) br__puth(w, 0x30 + (uint32_t)c, 8);
+    else if (c < 256) br__puth(w, 0x190 + (uint32_t)(c - 144), 9);
+    else if (c < 280) br__puth(w, (uint32_t)(c - 256), 7);
+    else br__puth(w, 0xc0 + (uint32_t)(c - 280), 8);
+}
+
+static void br__match(br__bw *w, int len, int dist)
+{
+    static int16_t const lb[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static int8_t const le[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    static int16_t const db[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static int8_t const de[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    int li = 28;
+    while (lb[li] > len) li--;
+    br__lit(w, 257 + li);
+    br__put(w, (uint32_t)(len - lb[li]), le[li]);
+    int di = 29;
+    while (db[di] > dist) di--;
+    br__puth(w, (uint32_t)di, 5);
+    br__put(w, (uint32_t)(dist - db[di]), de[di]);
+}
+
+static iz br__deflate(uint8_t const *in, iz n, uint8_t *out, iz cap)
+{
+    br__bw w = {out, 0, cap, 0, 0};
+    br__put(&w, 1, 1);   // final block
+    br__put(&w, 1, 2);   // fixed Huffman
+    enum { HB = 15 };
+    int32_t *head = (int32_t *)malloc(sizeof(int32_t) << HB);
+    if (!head) return -1;
+    for (int32_t k = 0; k < (1 << HB); k++) head[k] = -1;
+    iz i = 0;
+    while (i < n) {
+        int best = 0, bd = 0;
+        if (i + 3 <= n) {
+            uint32_t h = ((uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8 | in[i + 2]) * 2654435761u >> (32 - HB);
+            int32_t c = head[h];
+            head[h] = (int32_t)i;
+            if (c >= 0 && i - c <= 32768) {
+                int len = 0, lim = (int)BR__MIN(258, n - i);
+                while (len < lim && in[c + len] == in[i + len]) len++;
+                if (len >= 3) { best = len; bd = (int)(i - c); }
+            }
+        }
+        if (best) {
+            br__match(&w, best, bd);
+            for (iz k = 1; k < best && i + k + 3 <= n; k++) {
+                uint32_t h = ((uint32_t)in[i + k] << 16 | (uint32_t)in[i + k + 1] << 8 | in[i + k + 2]) * 2654435761u >> (32 - HB);
+                head[h] = (int32_t)(i + k);
+            }
+            i += best;
+        } else {
+            br__lit(&w, in[i++]);
+        }
+    }
+    br__lit(&w, 256);
+    br__put(&w, 0, 7);   // flush
+    free(head);
+    return w.n <= cap ? w.n : -1;
+}
+
+// Each row filtered by "up" (good for pictures), deflated with fixed codes.
 int32_t br_writepng(char const *path, int32_t w, int32_t h, uint8_t const *rgba)
 {
     if (w <= 0 || h <= 0 || !rgba) return 0;
-    iz raw = ((iz)w * 4 + 1) * h;
-    iz nblk = (raw + 65534) / 65535;
-    iz zlen = 2 + raw + 5 * nblk + 4;
-    iz total = 8 + 25 + 12 + zlen + 12;
-    uint8_t *b = (uint8_t *)malloc((size_t)total);
-    if (!b) return 0;
+    iz stride = (iz)w * 4 + 1, raw = stride * h;
+    uint8_t *f = (uint8_t *)malloc((size_t)raw);
+    iz zcap = raw + raw / 4 + 1024;
+    uint8_t *b = (uint8_t *)malloc((size_t)(zcap + 64));
+    if (!f || !b) { free(f); free(b); return 0; }
+    for (int32_t y = 0; y < h; y++) {
+        uint8_t *o = f + y * stride;
+        uint8_t const *r = rgba + (iz)y * w * 4, *u = y ? r - (iz)w * 4 : 0;
+        o[0] = u ? 2 : 0;
+        for (iz k = 0; k < (iz)w * 4; k++) o[1 + k] = (uint8_t)(r[k] - (u ? u[k] : 0));
+    }
     uint8_t *p = b;
     memcpy(p, "\x89PNG\r\n\x1a\n", 8); p += 8;
     br__be32(p, 13); memcpy(p + 4, "IHDR", 4);
     br__be32(p + 8, (uint32_t)w); br__be32(p + 12, (uint32_t)h);
     p[16] = 8; p[17] = 6; p[18] = 0; p[19] = 0; p[20] = 0;
     br__be32(p + 21, br__crc(0, p + 4, 17)); p += 25;
-    br__be32(p, (uint32_t)zlen); memcpy(p + 4, "IDAT", 4);
-    uint8_t *z = p + 8, *q = z;
-    *q++ = 0x78; *q++ = 0x01;
+    uint8_t *z = p + 8;
+    z[0] = 0x78; z[1] = 0x01;
+    iz dn = br__deflate(f, raw, z + 2, zcap - 2 - (iz)(z - b) - 64);
+    if (dn < 0) { free(f); free(b); return 0; }
     uint32_t s1 = 1, s2 = 0;
-    iz left = raw, x = 0;   // x: position in the raw stream
-    while (left > 0) {
-        iz n = BR__MIN(left, 65535);
-        *q++ = left == n ? 1 : 0;
-        *q++ = (uint8_t)n; *q++ = (uint8_t)(n >> 8); *q++ = (uint8_t)~n; *q++ = (uint8_t)(~n >> 8);
-        for (iz k = 0; k < n; k++, x++) {
-            iz row = x / ((iz)w * 4 + 1), col = x % ((iz)w * 4 + 1);
-            uint8_t v = col == 0 ? 0 : rgba[row * w * 4 + col - 1];
-            *q++ = v;
-            s1 = (s1 + v) % 65521;
-            s2 = (s2 + s1) % 65521;
-        }
-        left -= n;
-    }
-    br__be32(q, s2 << 16 | s1); q += 4;
-    br__be32(q, br__crc(0, p + 4, (iz)(q - p - 4))); q += 4;
-    p = q;
+    for (iz k = 0; k < raw; k++) { s1 = (s1 + f[k]) % 65521; s2 = (s2 + s1) % 65521; }
+    br__be32(z + 2 + dn, s2 << 16 | s1);
+    iz zlen = 2 + dn + 4;
+    br__be32(p, (uint32_t)zlen); memcpy(p + 4, "IDAT", 4);
+    br__be32(p + 8 + zlen, br__crc(0, p + 4, zlen + 4));
+    p += 12 + zlen;
     br__be32(p, 0); memcpy(p + 4, "IEND", 4); br__be32(p + 8, br__crc(0, p + 4, 4)); p += 12;
     br_str s = {(char const *)b, (iz)(p - b)};
     int32_t ok = br_writefile(path, s);
+    free(f);
     free(b);
     return ok;
 }
+
 
 // Inflate (RFC 1951), puff-style: canonical Huffman codes decoded by
 // counts, every read bounds-checked, output into a buffer of known size.
