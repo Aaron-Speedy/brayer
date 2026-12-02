@@ -277,7 +277,8 @@ struct br_host {
 
 // Sizes of everything, fixed when the engine is made; 0 takes the default
 // in brackets. The arena given to br_new must hold br_footprint(desc)
-// bytes (about 0.4 KB a node, plus geometry kept for picking).
+// bytes (about 330 bytes a node), plus, with a GPU, a frame scratch block
+// of 400 bytes a node and 4 MiB, plus geometry kept for picking.
 typedef struct {
     int32_t max_nodes;       // [16384]
     int32_t max_meshes;      // [1024]
@@ -1562,10 +1563,19 @@ static br_desc br__desc_defaults(br_desc const *in)
 ptrdiff_t br_footprint(br_desc const *in)
 {
     br_desc d = br__desc_defaults(in);
-    iz per_node = 3 * 4 + 2 * 12 + 16 * 2 + 48 + 24 + 8 + 12 + 16 + 2 + 4 * 3 + 64 + 1 + 4 + 8;
-    return (iz)d.max_nodes * per_node + (iz)d.max_meshes * (iz)sizeof(br__mesh) +
-           (iz)d.max_materials * (iz)(sizeof(br__mat) + 8) + (iz)d.max_motions * (iz)(sizeof(br__motion) + 12) +
-           (iz)d.max_keys * 4 + (iz)d.max_lights * (iz)sizeof(br__light) + 65536 + 4 * (iz)d.max_textures * 8;
+    iz N = d.max_nodes, al = 64;   // alignment slack per array
+    // every node column br_new allocates, by element size
+    iz per_node = 3 * 4 + 2 * (iz)sizeof(br_v3) + (iz)sizeof(br_quat) + (iz)sizeof(br_v4) + 48 + 2 * (iz)sizeof(br_v3) +
+                  2 * 4 + 3 * 4 + BR_NCHANNELS * 4 + 3 + 4 + 2 * 4 + (iz)sizeof(br__ginst) + 4 + 4 + 2 + 1 + 4 +
+                  (iz)sizeof(br__dhot) + 2 * 4;
+    iz blocks = (N / 64 + 1) * (2 * (iz)sizeof(br_v3) + 1);
+    iz motions = (iz)d.max_motions * ((iz)sizeof(br__motion) + 8);
+    iz pools = ((iz)d.max_meshes * ((iz)sizeof(br__mesh) + 8) + (iz)d.max_materials * ((iz)sizeof(br__mat) + 8) +
+                ((iz)d.max_textures * 4 + 1) * ((iz)sizeof(br__tex) + 8) + (iz)d.max_shaders * ((iz)sizeof(br__shaderent) + 8) +
+                (iz)d.max_lights * ((iz)sizeof(br__light) + 8) + (iz)d.max_views * ((iz)sizeof(br__view *) + 8) +
+                256 * ((iz)sizeof(br__anim) + 8) + 4 * (iz)d.max_textures * 4);
+    iz ranges = 3 * 4096 * (iz)sizeof(br__range);
+    return (iz)sizeof(br_engine) + N * per_node + blocks + motions + (iz)d.max_keys * 4 + pools + ranges + 64 * al;
 }
 
 br_engine *br_new(br_arena *a, br_desc const *din, br_host const *host)

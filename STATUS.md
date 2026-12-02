@@ -14,7 +14,7 @@ number are given.
    (headless EGL, PNG, threads).
 2. **glTF 2.0 and PNG** (done): JSON, GLB, accessors, materials,
    textures, the node tree, animations; inflate and PNG decoding; fuzzed.
-3. **Tests** (done): `tests/core.c` (39 checks), `tests/render.c` (31
+3. **Tests** (done): `tests/core.c` (42 checks), `tests/render.c` (31
    checks: goldens, CPU reference, white furnace, exact display colors,
    idle, refinement, determinism, partial shadow updates vs full redraw,
    picking vs picture, custom shaders and hooks, spot and point light

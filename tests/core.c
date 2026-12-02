@@ -213,6 +213,17 @@ static void test_limits(void)
         }
     }
     CHECK(ok_at > 0, "an engine fits in 2 MiB");
+    // br_footprint holds what br_new takes (no GPU), and not much more
+    br_desc ds[3] = {{0}, {.max_nodes = 50000, .max_motions = 9000}, {.max_nodes = 300, .max_keys = 100}};
+    for (int i = 0; i < 3; i++) {
+        ptrdiff_t fp = br_footprint(&ds[i]);
+        char *m = malloc((size_t)fp);
+        br_arena fa = {m, m + fp, 0, 0, 0, 0};
+        br_engine *x = mk(&fa, &ds[i]);
+        ptrdiff_t used = fa.beg - m;
+        CHECK(x && used <= fp && used > fp * 0.85, "footprint %td for %td used", fp, used);
+        free(m);
+    }
 }
 
 // Workers give the same result as none: motions and culling.
