@@ -5626,39 +5626,57 @@ static void br__lights(br_engine *e, br__cammats const *cm, br__ubo *u, br__glig
         for (int32_t k = 0; k <= BR__CZ; k++) zs[k] = expf(((float)k - bias) / scale);
         for (int32_t k = 0; k <= BR__CX; k++) xs[k] = (BR__MIN((float)k * tx, (float)cm->w) / (float)cm->w * 2 - 1) / cm->proj.m[0];
         for (int32_t k = 0; k <= BR__CY; k++) ys[k] = (BR__MIN((float)k * ty, (float)cm->h) / (float)cm->h * 2 - 1) / cm->proj.m[5];
-        for (int pass = 0; pass < 2; pass++) {
-            for (int32_t i = 0; i < nl; i++) {
-                int32_t *r = rng + 6 * i;
-                if (r[0] > r[1]) continue;
-                for (int32_t z = r[4]; z <= r[5]; z++)
-                    for (int32_t y = r[2]; y <= r[3]; y++)
-                        for (int32_t x = r[0]; x <= r[1]; x++) {
-                            int32_t c = (z * BR__CY + y) * BR__CX + x;
-                            if (persp) {
-                                br_v4 s = sph[i];
-                                float z0 = zs[z], z1 = zs[z + 1];
-                                float xl = BR__MIN(xs[x] * z0, xs[x] * z1), xh = BR__MAX(xs[x + 1] * z0, xs[x + 1] * z1);
-                                float yl = BR__MIN(ys[y] * z0, ys[y] * z1), yh = BR__MAX(ys[y + 1] * z0, ys[y + 1] * z1);
-                                float dx = BR__MAX(BR__MAX(xl - s.x, s.x - xh), 0.0f), dy = BR__MAX(BR__MAX(yl - s.y, s.y - yh), 0.0f);
-                                float dz = BR__MAX(BR__MAX(z0 - s.z, s.z - z1), 0.0f);
-                                if (dx * dx + dy * dy + dz * dz > s.w * s.w) continue;
-                            }
-                            if (pass == 0) cl[2 * c + 1]++;
-                            else out_idx[0][cl[2 * c] + cl[2 * c + 1]++] = (uint32_t)i;
+        // one pass: (cluster, light) pairs, the sphere tested against each
+        // cluster's box with the slice and row terms hoisted; then counted
+        // into place by cluster
+        iz cand = 0;
+        for (int32_t i = 0; i < nl; i++) {
+            int32_t *r = rng + 6 * i;
+            if (r[0] <= r[1]) cand += (iz)(r[1] - r[0] + 1) * (r[3] - r[2] + 1) * (r[5] - r[4] + 1);
+        }
+        uint32_t *pc = BR__NEW(sa, uint32_t, cand + 1), *pl2 = BR__NEW(sa, uint32_t, cand + 1);
+        iz np = 0;
+        for (int32_t i = 0; i < nl && pc && pl2; i++) {
+            int32_t *r = rng + 6 * i;
+            if (r[0] > r[1]) continue;
+            br_v4 s = sph[i];
+            float r2 = s.w * s.w;
+            for (int32_t z = r[4]; z <= r[5]; z++) {
+                float z0 = zs[z], z1 = zs[z + 1];
+                float dz = BR__MAX(BR__MAX(z0 - s.z, s.z - z1), 0.0f), dz2 = dz * dz;
+                if (persp && dz2 > r2) continue;
+                for (int32_t y = r[2]; y <= r[3]; y++) {
+                    float dyz = dz2;
+                    if (persp) {
+                        float yl = BR__MIN(ys[y] * z0, ys[y] * z1), yh = BR__MAX(ys[y + 1] * z0, ys[y + 1] * z1);
+                        float dy = BR__MAX(BR__MAX(yl - s.y, s.y - yh), 0.0f);
+                        dyz += dy * dy;
+                        if (dyz > r2) continue;
+                    }
+                    for (int32_t x = r[0]; x <= r[1]; x++) {
+                        if (persp) {
+                            float xl = BR__MIN(xs[x] * z0, xs[x] * z1), xh = BR__MAX(xs[x + 1] * z0, xs[x + 1] * z1);
+                            float dx = BR__MAX(BR__MAX(xl - s.x, s.x - xh), 0.0f);
+                            if (dyz + dx * dx > r2) continue;
                         }
-            }
-            if (pass == 0) {
-                uint32_t sum = 0;
-                for (int32_t c = 0; c < ncl; c++) {
-                    cl[2 * c] = sum;
-                    sum += cl[2 * c + 1];
-                    cl[2 * c + 1] = 0;
+                        int32_t c = (z * BR__CY + y) * BR__CX + x;
+                        pc[np] = (uint32_t)c;
+                        pl2[np++] = (uint32_t)i;
+                        cl[2 * c + 1]++;
+                    }
                 }
-                nidx = (int32_t)sum;
-                *out_idx = BR__NEW(sa, uint32_t, nidx + 1);
-                if (!*out_idx) { memset(cl, 0, (size_t)ncl * 8); nidx = 0; break; }
             }
         }
+        uint32_t sum = 0;
+        for (int32_t c = 0; c < ncl; c++) {
+            cl[2 * c] = sum;
+            sum += cl[2 * c + 1];
+            cl[2 * c + 1] = 0;
+        }
+        nidx = (int32_t)sum;
+        *out_idx = BR__NEW(sa, uint32_t, nidx + 1);
+        if (!*out_idx) { memset(cl, 0, (size_t)ncl * 8); nidx = 0; }
+        else for (iz k = 0; k < np; k++) { uint32_t c = pc[k]; out_idx[0][cl[2 * c] + cl[2 * c + 1]++] = pl2[k]; }
     }
     if (!cl) cl = 0;
     *out_l = gl;

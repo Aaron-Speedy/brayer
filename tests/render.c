@@ -225,6 +225,163 @@ static void test_scenes(void)
     br_freechain(&a);
 }
 
+
+// ---- Reference: the GPU's real-time shading against brute-force
+// integration of the same model (Filament's BRDF with multiple-scattering
+// compensation) on true spheres, under the procedural sky, by Monte Carlo
+// on the CPU. Measures what the approximations cost: the DFG table, SH9
+// for diffuse light, the prefiltered cube for specular.
+
+static double ref_rand(uint64_t *s) { *s = *s * 6364136223846793005ull + 1442695040888963407ull; return (double)(*s >> 11) / 9007199254740992.0; }
+
+static float ref_srgb8(float c)
+{
+    c = c < 0 ? 0 : c > 1 ? 1 : c;
+    c = c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1 / 2.4f) - 0.055f;
+    return c * 255;
+}
+
+typedef struct { float A, B; } ref_ab;
+
+// split-sum terms by importance sampling (as dfg.comp), for the energy compensation
+static ref_ab ref_dfg(float NoV, float a, int n, uint64_t *rs)
+{
+    br_v3 V = {sqrtf(1 - NoV * NoV), 0, NoV};
+    double A = 0, B = 0;
+    for (int i = 0; i < n; i++) {
+        double u = ref_rand(rs), w = ref_rand(rs);
+        double ph = 2 * 3.14159265358979 * u, ct = sqrt((1 - w) / (1 + (a * a - 1) * w)), st = sqrt(1 - ct * ct);
+        br_v3 Hh = {(float)(st * cos(ph)), (float)(st * sin(ph)), (float)ct};
+        float VoH = br__dot(V, Hh);
+        br_v3 L = br__sub(br__mul(Hh, 2 * VoH), V);
+        if (L.z <= 0 || VoH <= 0) continue;
+        float a2 = a * a, gv = L.z * sqrtf(NoV * NoV * (1 - a2) + a2), gl = NoV * sqrtf(L.z * L.z * (1 - a2) + a2);
+        double vis = 0.5 / (gv + gl) * 4 * L.z * VoH / Hh.z, fc = pow(1 - VoH, 5);
+        A += (1 - fc) * vis;
+        B += fc * vis;
+    }
+    ref_ab r = {(float)(A / n), (float)(B / n)};
+    return r;
+}
+
+// outgoing radiance at a point with normal nn seen from direction vv
+static br_v3 ref_shade(br_engine *e, br_v3 nn, br_v3 vv, br_v3 base, float metal, float rough, int n, uint64_t *rs)
+{
+    float pr = fmaxf(rough, 0.045f), a = pr * pr, NoV = fmaxf(br__dot(nn, vv), 1e-4f);
+    br_v3 dc = br__mul(base, 1 - metal);
+    br_v3 f0 = br__add(br__mul(br__v3(0.04f, 0.04f, 0.04f), 1 - metal), br__mul(base, metal));
+    br_v3 t = br__norm(br__cross(fabsf(nn.y) < 0.9f ? br__v3(0, 1, 0) : br__v3(1, 0, 0), nn)), b = br__cross(nn, t);
+    double d[3] = {0, 0, 0}, sp[3] = {0, 0, 0};
+    for (int i = 0; i < n; i++) {
+        // diffuse: cosine-weighted directions
+        double u = ref_rand(rs), w = ref_rand(rs), r = sqrt(u), ph = 2 * 3.14159265358979 * w;
+        br_v3 l = br__add(br__add(br__mul(t, (float)(r * cos(ph))), br__mul(b, (float)(r * sin(ph)))), br__mul(nn, (float)sqrt(1 - u)));
+        br_v3 L = br__sky(e, l);
+        d[0] += L.x; d[1] += L.y; d[2] += L.z;
+        // specular: GGX importance sampling of the half vector
+        u = ref_rand(rs); w = ref_rand(rs);
+        ph = 2 * 3.14159265358979 * u;
+        double ct = sqrt((1 - w) / (1 + (a * a - 1) * w)), st = sqrt(1 - ct * ct);
+        br_v3 hh = br__add(br__add(br__mul(t, (float)(st * cos(ph))), br__mul(b, (float)(st * sin(ph)))), br__mul(nn, (float)ct));
+        float VoH = br__dot(vv, hh);
+        br_v3 ll = br__sub(br__mul(hh, 2 * VoH), vv);
+        float NoL = br__dot(nn, ll);
+        if (NoL <= 0 || VoH <= 0) continue;
+        float a2 = a * a, gv = NoL * sqrtf(NoV * NoV * (1 - a2) + a2), gl = NoV * sqrtf(NoL * NoL * (1 - a2) + a2);
+        double vis = 0.5 / (gv + gl) * 4 * NoL * VoH / (float)ct, fc = pow(1 - VoH, 5);
+        br_v3 Ls = br__sky(e, ll);
+        float fr[3] = {f0.x, f0.y, f0.z}, Lv[3] = {Ls.x, Ls.y, Ls.z};
+        for (int k = 0; k < 3; k++) sp[k] += (fc + fr[k] * (1 - fc)) * vis * Lv[k];
+    }
+    ref_ab ab = ref_dfg(NoV, a, 4096, rs);
+    float fr[3] = {f0.x, f0.y, f0.z}, dd[3] = {dc.x, dc.y, dc.z}, o[3];
+    for (int k = 0; k < 3; k++) {
+        float ecomp = 1 + f0.y * (1 / fmaxf(ab.A + ab.B, 1e-4f) - 1);
+        o[k] = (float)(dd[k] * d[k] / n + sp[k] / n * ecomp);
+        (void)fr;
+    }
+    return br__v3(o[0], o[1], o[2]);
+}
+
+static void test_reference(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    uint32_t col = 0xc8402a;
+    scene_spheres(e, col);
+    br_view vh = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR, .tonemap = BR_TONE_LINEAR, .msaa = 1});
+    br_view_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+    shoot(e, vh, 0, px);
+    br__view *v = br__viewp(e, vh);
+    br__cammats cm = br__cammat(v, W, H, 0, 0);
+    br_v4 base4 = br_rgb(col);
+    br_v3 base = {base4.x, base4.y, base4.z};
+    uint64_t rs = 7;
+    double err[2][7], worst = 0, sum = 0;
+    int cnt = 0;
+    memset(err, 0, sizeof err);
+    for (int m = 0; m < 2; m++)
+        for (int r = 0; r < 7; r++) {
+            br_v3 c = {(float)r - 3, 0.5f - (float)m, 0};
+            int npts = 0;
+            for (int s2 = 0; s2 < 9; s2++) {
+                // points across the sphere: centre and a ring at 60% of the radius
+                float ang = (float)s2 * 0.785398f, rr = s2 == 0 ? 0 : 0.6f * 0.42f;
+                br_v3 p = br__add(c, br__v3(rr * cosf(ang), rr * sinf(ang), 0.3f));
+                br_v3 sp = br_project(e, vh, p);
+                int x = (int)sp.x, y = (int)sp.y;
+                br_v3 o, d;
+                br__ray(&cm, (float)x + 0.5f, (float)y + 0.5f, &o, &d);
+                br_v3 oc = br__sub(o, c);
+                float bq = br__dot(oc, d), cq = br__dot(oc, oc) - 0.42f * 0.42f, disc = bq * bq - cq;
+                if (disc <= 0) continue;
+                br_v3 hit = br__add(o, br__mul(d, -bq - sqrtf(disc)));
+                br_v3 nn = br__norm(br__sub(hit, c)), vv = br__mul(d, -1);
+                br_v3 L = ref_shade(e, nn, vv, base, (float)m, (float)r / 6.0f, 20000, &rs);
+                uint8_t const *q = px + (y * W + x) * 4;
+                float want[3] = {ref_srgb8(L.x), ref_srgb8(L.y), ref_srgb8(L.z)};
+                for (int k = 0; k < 3; k++) {
+                    double dd = fabs(q[k] - want[k]);
+                    err[m][r] += dd;
+                    sum += dd;
+                    if (dd > worst) worst = dd;
+                    cnt++;
+                }
+                npts++;
+            }
+            err[m][r] /= npts * 3;
+        }
+    printf("  reference (sky light, 20000 samples a point; mean |diff| in 8-bit sRGB per roughness 0..1):\n");
+    for (int m = 0; m < 2; m++) {
+        printf("    %s", m ? "metal     " : "dielectric");
+        for (int r = 0; r < 7; r++) printf(" %5.2f", err[m][r]);
+        printf("\n");
+    }
+    printf("    overall mean %.2f, worst %.1f of 255\n", sum / cnt, worst);
+    CHECK(sum / cnt < 4 && worst < 16, "real-time shading strays from the reference: mean %.2f worst %.1f", sum / cnt, worst);
+    // white furnace: a white metal in a white world is white at every roughness
+    br_freechain(&a);
+    a = br_newarena(1 << 24);
+    e = mk(&a);
+    br_env(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {1, 1, 1}});
+    br_mesh sph = br_sphere(e, 0.42f, 64);
+    for (int r = 0; r < 7; r++)
+        br_node_make(e, &(br_nodedesc){.mesh = sph, .mat = sc_mat(e, 0xffffff, 1, (float)r / 6.0f), .position = {(float)r - 3, 0, 0}});
+    vh = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR, .tonemap = BR_TONE_LINEAR, .msaa = 1,
+                                        .background = {0.5f, 0, 0, 1}});
+    br_view_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+    shoot(e, vh, 0, px);
+    int fw = 0;
+    for (int r = 0; r < 7; r++) {
+        br_v3 sp = br_project(e, vh, (br_v3){(float)r - 3, 0, 0.42f});
+        uint8_t const *q = px + ((int)sp.y * W + (int)sp.x) * 4;
+        for (int k = 0; k < 3; k++) fw = fw > 255 - q[k] ? fw : 255 - q[k];
+    }
+    printf("  white furnace: metals at every roughness within %d of 255\n", fw);
+    CHECK(fw <= 4, "white furnace: energy lost, %d of 255", fw);
+    br_freechain(&a);
+}
+
 static void test_png(void)
 {
     br_arena a = br_newarena(1 << 20);
@@ -251,6 +408,7 @@ int main(int argc, char **argv)
     test_features();
     test_display_colors();
     test_scenes();
+    test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);
     return fails != 0;
