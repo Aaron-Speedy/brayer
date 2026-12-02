@@ -11,7 +11,7 @@ layout(std140, binding = 0) uniform BrFrame {
     vec4 u_cluster;      // nx, ny, nz, z slice scale
     vec4 u_cluster2;     // near, tile width px, tile height px, z slice bias
     vec4 u_splits;       // cascade far ends, view depth
-    vec4 u_shadowp;      // 1/size, cascades, normal bias, -
+    vec4 u_shadowp;      // 1/size, cascades, normal bias, 1/spot atlas size
     vec4 u_texel;        // world size of a shadow texel per cascade
     vec4 u_env;          // specular mips, -, exposure, ao strength
     vec4 u_fog;          // density, height, falloff, on
@@ -34,7 +34,7 @@ struct BrMat {
     uvec4 tex, tex2;
     vec4 params[2];
 };
-struct BrLight { vec4 pos, color, dir, spot; };
+struct BrLight { vec4 pos, color, dir, spot, shadow; mat4 lvp; };   // shadow: tile u, v, size, on
 layout(std430, binding = 1) readonly buffer BrInsts { BrInst br_inst[]; };
 layout(std430, binding = 2) readonly buffer BrMats { BrMat br_mats[]; };
 layout(std430, binding = 3) readonly buffer BrLights { BrLight br_lights[]; };

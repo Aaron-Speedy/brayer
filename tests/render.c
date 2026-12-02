@@ -219,6 +219,36 @@ static void test_extensions(void)
     br_freechain(&a);
 }
 
+// A spot light's shadow: a box under a spot casts one onto the floor.
+static void test_spot_shadow(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    br_env(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {0.02f, 0.02f, 0.02f}});
+    br_mat grey = sc_mat(e, 0xb0b0b0, 0, 0.8f);
+    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 12, 12), .mat = grey});
+    br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}), .mat = grey, .position = {0, 1.0f, 0}});
+    br_light l = br_light_make(e, &(br_lightdesc){.kind = BR_SPOT, .position = {0, 4, 0}, .direction = {0, -1, 0}, .intensity = 40,
+                                                   .range = 10, .outer = 0.7f, .inner = 0.5f, .shadows = 1});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS});
+    br_view_camera(e, v, &(br_camera){.position = {0, 9, 0.01f}, .target = {0, 0, 0}, .fov = 0.9f}, 0);
+    shoot(e, v, 0, px);
+    br_v3 c = br_project(e, v, (br_v3){0, 0, 0.62f}), lit = br_project(e, v, (br_v3){1.6f, 0, 0});
+    // under the box, by the side of its top face: shadowed floor
+    uint8_t const *q = px + ((int)c.y * W + (int)c.x) * 4, *r = px + ((int)lit.y * W + (int)lit.x) * 4;
+    br_lightdesc d = {.kind = BR_SPOT, .position = {0, 4, 0}, .direction = {0, -1, 0}, .intensity = 40, .range = 10, .outer = 0.7f, .inner = 0.5f};
+    (void)q;
+    br_v3 sh = br_project(e, v, (br_v3){0.75f, 0, 0});
+    uint8_t const *s1 = px + ((int)sh.y * W + (int)sh.x) * 4;
+    int shadowed = s1[0];
+    br_light_set(e, l, &d);   // the same light without its shadow
+    shoot(e, v, 0, px2);
+    int unshadowed = px2[((int)sh.y * W + (int)sh.x) * 4];
+    printf("  spot shadow: floor beside the box %d, in its shadow %d, the same spot unshadowed %d\n", r[0], shadowed, unshadowed);
+    CHECK(shadowed + 40 < unshadowed && r[0] > 60, "spot shadow missing (%d vs %d)", shadowed, unshadowed);
+    br_freechain(&a);
+}
+
 static void test_scenes(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -453,6 +483,7 @@ int main(int argc, char **argv)
     test_display_colors();
     test_scenes();
     test_extensions();
+    test_spot_shadow();
     test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);

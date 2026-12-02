@@ -7,15 +7,17 @@ number are given.
 
 1. **Core and renderer** (done): arenas, math, pools and handles, the node
    tree, motion, OpenGL 4.5 backend, clustered forward PBR, cascaded
-   shadows, environment lighting, AO, bloom, fog, outlines, grid, sky,
+   shadows (sun cascades, spot atlas), environment lighting, AO, bloom,
+   fog, outlines, grid, sky,
    refinement, lines, picking, hooks, custom material shaders, hosted layer
    (headless EGL, PNG, threads).
 2. **glTF 2.0 and PNG** (done): JSON, GLB, accessors, materials,
    textures, the node tree, animations; inflate and PNG decoding; fuzzed.
-3. **Tests** (done): `tests/core.c` (39 checks), `tests/render.c` (29
+3. **Tests** (done): `tests/core.c` (39 checks), `tests/render.c` (30
    checks: goldens, CPU reference, white furnace, exact display colors,
    idle, refinement, determinism, partial shadow updates vs full redraw,
-   picking vs picture, custom shaders and hooks, PNG round trip), one runner (`run.sh`).
+   picking vs picture, custom shaders and hooks, spot shadows, PNG round
+   trip), one runner (`run.sh`).
 4. **Performance on the Vega 3** (done, first round): dirty-rectangle
    shadows, Morton-ordered culling blocks with packed per-drawable
    records, small-feature culling, per-sample tone-mapped resolve,
@@ -136,8 +138,8 @@ correctly (no compiler issues found).
 
 - No skinning or morph targets; glTF cameras, sparse accessors and most
   KHR extensions are ignored. JPEG images need the host's decoder.
-- Shadows from the sun only (one shadowed sun); point and spot lights
-  cast none.
+- Shadows: one sun (cascades) and up to 16 spot lights (a 4x4 atlas of
+  512-texel tiles, cached per tile); point lights cast none.
 - Transparent objects are sorted per object, not per triangle; no
   order-independent transparency.
 - Textures are resampled into square power-of-two classes (256 to 2048);
@@ -154,7 +156,7 @@ correctly (no compiler issues found).
 
 1. GPU-driven culling for very large models (compute culling with a
    hierarchical depth buffer) and simplified meshes for distant parts.
-2. Point and spot light shadows (an atlas, cached like the sun's).
+2. Point light shadows (six atlas tiles or a cube per light).
 3. Cheaper shading for many lights (fewer, tighter clusters; light
    importance cut-off).
 4. Compressed textures and a JPEG decoder in the hosted layer.

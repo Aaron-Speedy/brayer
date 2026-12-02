@@ -17,6 +17,7 @@ layout(binding = 0) uniform sampler2DArrayShadow br_shadowmap;
 layout(binding = 1) uniform samplerCube br_envspec;
 layout(binding = 2) uniform sampler2D br_dfg;
 layout(binding = 3) uniform sampler2D br_aotex;
+layout(binding = 4) uniform sampler2DShadow br_spotmap;
 layout(binding = 8) uniform sampler2DArray br_ts0;
 layout(binding = 9) uniform sampler2DArray br_ts1;
 layout(binding = 10) uniform sampler2DArray br_ts2;
@@ -188,6 +189,20 @@ vec3 br_shade(br_surf s, float ao_screen)
             float cd = dot(-l, L.dir.xyz);
             float sa = clamp(cd * L.spot.x + L.spot.y, 0.0, 1.0);
             att *= sa * sa;
+        }
+        if (att > 0.0 && L.shadow.w > 0.0) {
+            // a spot's shadow: its tile of the atlas, pushed out along the
+            // normal by about a texel at this distance, 3x3 tent in 4 taps
+            float k = sqrt(d2) * L.dir.w * (1.0 + 2.0 * sqrt(max(1.0 - dot(P.n, l) * dot(P.n, l), 0.0)));
+            vec4 sp = L.lvp * vec4(s.world + P.n * k, 1.0);
+            vec3 q3 = sp.xyz / sp.w;
+            vec2 uv = q3.xy * 0.5 + 0.5;
+            if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {
+                vec2 t = L.shadow.xy + uv * L.shadow.z, o = vec2(0.5) * u_shadowp.w;
+                float f = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))
+                        + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));
+                att *= f * 0.25;
+            }
         }
         if (att > 0.0) c += br_direct(P, l, L.color.rgb * att);
     }
