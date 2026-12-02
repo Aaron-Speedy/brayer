@@ -352,22 +352,23 @@ enum {
     BR_MAT_NO_SHADOW    = 4,  // casts none
     BR_MAT_TRIPLANAR    = 8,  // textures laid by world position (no uvs)
 };
-// How a surface looks. Fields are the glTF metallic-roughness model.
-// Start from br_matdefaults(); a zeroed struct is a black mirror.
+// How a surface looks. Fields are the glTF metallic-roughness model. A 0
+// takes the default in brackets, so a zeroed struct (or a compound literal
+// naming only what differs) is a white, rough dielectric.
 typedef struct {
-    br_v4     color;              // base color, linear (br_rgb), alpha
+    br_v4     color;              // base color, linear (br_rgb), alpha ((0,0,0,0): white)
     float     metallic;           // 0 dielectric .. 1 metal
-    float     roughness;          // perceptual, 0 mirror .. 1 matte
-    float     reflectance;        // dielectric f0 = 0.16 r^2 (0.5: 4%)
+    float     roughness;          // perceptual [0.5]; a mirror: anything under 0.05
+    float     reflectance;        // dielectric f0 = 0.16 r^2 [0.5: 4%]
     br_v3     emissive;           // light given off, linear
-    float     emissive_strength;  // multiplies emissive
-    float     normal_scale;
-    float     occlusion_strength;
-    float     alpha_cutoff;       // BR_MASK
+    float     emissive_strength;  // multiplies emissive [1]
+    float     normal_scale;       // [1]
+    float     occlusion_strength; // [1]
+    float     alpha_cutoff;       // BR_MASK [0.5]
     int32_t   alpha;              // BR_OPAQUE, BR_MASK, BR_BLEND
     int32_t   flags;              // BR_MAT_
-    float     tile;               // BR_MAT_TRIPLANAR: metres per repeat
-    float     line_width;         // pixels, for BR_MESH_LINES meshes
+    float     tile;               // BR_MAT_TRIPLANAR: metres per repeat [1]
+    float     line_width;         // pixels, for BR_MESH_LINES meshes [1.5]
     br_tex    color_tex;          // sRGB: base color and alpha
     br_tex    mr_tex;             // linear: G roughness, B metallic
     br_tex    normal_tex;         // linear, tangent space, +y up (OpenGL)
@@ -376,7 +377,7 @@ typedef struct {
     br_shader shader;             // custom surface/vertex code, or none
     br_v4     params[2];          // for the custom shader: br_params[0..1]
 } br_matdesc;
-br_matdesc br_matdefaults(void);  // white, dielectric, roughness 0.5
+br_matdesc br_matdefaults(void);  // the defaults, filled in
 br_mat     br_material(br_engine *, br_matdesc const *);
 void       br_mat_set(br_engine *, br_mat, br_matdesc const *);
 void       br_mat_drop(br_engine *, br_mat);
@@ -2176,10 +2177,26 @@ br_matdesc br_matdefaults(void)
     return d;
 }
 
+// Zeros to defaults (see br_matdesc).
+static br_matdesc br__matnorm(br_matdesc d)
+{
+    br_matdesc z = br_matdefaults();
+    if (d.color.x == 0 && d.color.y == 0 && d.color.z == 0 && d.color.w == 0) d.color = z.color;
+    if (d.roughness <= 0) d.roughness = z.roughness;
+    if (d.reflectance <= 0) d.reflectance = z.reflectance;
+    if (d.emissive_strength == 0) d.emissive_strength = 1;
+    if (d.normal_scale == 0) d.normal_scale = 1;
+    if (d.occlusion_strength == 0) d.occlusion_strength = 1;
+    if (d.alpha_cutoff <= 0) d.alpha_cutoff = z.alpha_cutoff;
+    if (d.tile <= 0) d.tile = 1;
+    if (d.line_width <= 0) d.line_width = z.line_width;
+    return d;
+}
+
 static void br__mat_fill(br_engine *e, int32_t s, br_matdesc const *d)
 {
     br__mat *m = &e->matv[s];
-    m->d = *d;
+    m->d = br__matnorm(*d);
     int32_t sh = br__res(e, &e->shaders, d->shader.id, "material: stale shader");
     int32_t alpha = BR__CLAMP(d->alpha, 0, 2);
     m->pipe = alpha << 7 | (sh > 0 ? sh : 0) << 2 | ((d->flags & BR_MAT_DOUBLE_SIDED) ? 1 : 0);

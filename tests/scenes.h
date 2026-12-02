@@ -255,5 +255,5 @@ static void scene_spheres(br_engine *e, uint32_t rgb)
     br_mesh s = br_sphere(e, 0.42f, 64);
     for (int m = 0; m < 2; m++)
         for (int r = 0; r < 7; r++)
-            br_node_make(e, &(br_nodedesc){.mesh = s, .mat = sc_mat(e, rgb, (float)m, (float)r / 6.0f), .position = {(float)r - 3, 0.5f - (float)m, 0}});
+            br_node_make(e, &(br_nodedesc){.mesh = s, .mat = sc_mat(e, rgb, (float)m, r ? (float)r / 6.0f : 0.01f), .position = {(float)r - 3, 0.5f - (float)m, 0}});
 }

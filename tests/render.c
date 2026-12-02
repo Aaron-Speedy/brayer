@@ -409,7 +409,7 @@ static void test_reference(void)
     br_env(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {1, 1, 1}});
     br_mesh sph = br_sphere(e, 0.42f, 64);
     for (int r = 0; r < 7; r++)
-        br_node_make(e, &(br_nodedesc){.mesh = sph, .mat = sc_mat(e, 0xffffff, 1, (float)r / 6.0f), .position = {(float)r - 3, 0, 0}});
+        br_node_make(e, &(br_nodedesc){.mesh = sph, .mat = sc_mat(e, 0xffffff, 1, r ? (float)r / 6.0f : 0.01f), .position = {(float)r - 3, 0, 0}});
     vh = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR, .tonemap = BR_TONE_LINEAR, .msaa = 1,
                                         .background = {0.5f, 0, 0, 1}});
     br_view_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
