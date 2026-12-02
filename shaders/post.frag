@@ -8,6 +8,7 @@ layout(binding = 5) uniform sampler2D br_bloomtex;
 layout(binding = 6) uniform sampler2D br_mask;
 uniform int u_has_bloom;
 uniform int u_has_outline;
+uniform int u_direct;   // 1: straight to the sRGB output, dithered (not refining)
 
 void main()
 {
@@ -39,6 +40,11 @@ void main()
             int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;
             c = mix(c, u_outline[g].rgb, 0.08);
         }
+    }
+    if (u_direct != 0) {
+        vec3 e = br_linear_to_srgb(c);
+        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        c = br_srgb_to_linear(clamp(e + n / 255.0, 0.0, 1.0));
     }
     o_color = vec4(c, 1.0);
 }

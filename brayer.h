@@ -4045,10 +4045,9 @@ static char const br__glsl_fs_vert[] =
     "}\n"
     "\n";
 static char const br__glsl_grid_frag[] =
-    "// An endless grid on y = 0: each pixel's ray meets the plane; lines are\n"
-    "// antialiased by their screen-space width and fade with distance and\n"
-    "// grazing angle. Writes depth, so it sits in the scene.\n"
-    "in vec2 v_uv;\n"
+    "// An endless grid on y = 0 (see grid.vert): lines antialiased by their\n"
+    "// screen-space width, fading with distance and grazing angle.\n"
+    "in vec3 v_world;\n"
     "layout(location = 0) out vec4 o_color;\n"
     "\n"
     "float br_gridline(vec2 p, float step)\n"
@@ -4061,14 +4060,7 @@ static char const br__glsl_grid_frag[] =
     "\n"
     "void main()\n"
     "{\n"
-    "    vec2 ndc = v_uv * 2.0 - 1.0;\n"
-    "    vec4 p = u_ivp * vec4(ndc, 1.0, 1.0), q = u_ivp * vec4(ndc, 0.5, 1.0);\n"
-    "    vec3 o = p.xyz / p.w, d = q.xyz / q.w - o;\n"
-    "    if (abs(d.y) < 1e-9) discard;\n"
-    "    float t = -o.y / d.y;\n"
-    "    if (t <= 0.0) discard;\n"
-    "    vec3 w = o + d * t;\n"
-    "    vec4 c = u_vp * vec4(w, 1.0);\n"
+    "    vec3 w = v_world;\n"
     "    float step = u_grid.x;\n"
     "    float l1 = br_gridline(w.xz, step), l10 = br_gridline(w.xz, step * 10.0);\n"
     "    float dist = length(w - u_eye.xyz);\n"
@@ -4081,7 +4073,21 @@ static char const br__glsl_grid_frag[] =
     "    if (ax.x < 1.0) { col = vec3(0.1, 0.2, 0.7); a = max(a, (1.0 - ax.x) * fade); }\n"
     "    if (a <= 0.003) discard;\n"
     "    o_color = vec4(col * a, a);   // a display color; alpha is masked off\n"
-    "    gl_FragDepth = c.z / c.w;\n"
+    "}\n"
+    "\n";
+static char const br__glsl_grid_vert[] =
+    "// The ground grid: a square on y = 0 round the eye, snapped to the grid\n"
+    "// step so lines stay put, wide enough that the lines have faded at its\n"
+    "// edge. Real geometry, so depth testing is early and the sky is skipped.\n"
+    "out vec3 v_world;\n"
+    "void main()\n"
+    "{\n"
+    "    const vec2 c[6] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));\n"
+    "    float R = u_grid.x * 700.0;\n"
+    "    vec2 o = floor(u_eye.xz / u_grid.x) * u_grid.x;\n"
+    "    vec2 p = o + c[gl_VertexID] * R;\n"
+    "    v_world = vec3(p.x, 0.0, p.y);\n"
+    "    gl_Position = u_vp * vec4(v_world, 1.0);\n"
     "}\n"
     "\n";
 static char const br__glsl_line_frag[] =
@@ -4533,6 +4539,7 @@ static char const br__glsl_post_frag[] =
     "layout(binding = 6) uniform sampler2D br_mask;\n"
     "uniform int u_has_bloom;\n"
     "uniform int u_has_outline;\n"
+    "uniform int u_direct;   // 1: straight to the sRGB output, dithered (not refining)\n"
     "\n"
     "void main()\n"
     "{\n"
@@ -4564,6 +4571,11 @@ static char const br__glsl_post_frag[] =
     "            int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;\n"
     "            c = mix(c, u_outline[g].rgb, 0.08);\n"
     "        }\n"
+    "    }\n"
+    "    if (u_direct != 0) {\n"
+    "        vec3 e = br_linear_to_srgb(c);\n"
+    "        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;\n"
+    "        c = br_srgb_to_linear(clamp(e + n / 255.0, 0.0, 1.0));\n"
     "    }\n"
     "    o_color = vec4(c, 1.0);\n"
     "}\n"
@@ -5132,7 +5144,7 @@ static unsigned br__prog(br_engine *e, int32_t kind, int32_t pipe)
                          : kind == BR__P_RESOLVE ? br__glsl_resolve_frag : kind == BR__P_BLOOMDOWN ? br__glsl_bloomdown_frag
                          : kind == BR__P_BLOOMUP ? br__glsl_bloomup_frag : kind == BR__P_POST ? br__glsl_post_frag
                          : br__glsl_copy_frag;
-        vs = br__shader(e, BR__GL_VERTEX_SHADER, 0, br__src(&g->scratch, "", br__glsl_fs_vert, none, 0));
+        vs = br__shader(e, BR__GL_VERTEX_SHADER, 0, br__src(&g->scratch, "", kind == BR__P_GRID ? br__glsl_grid_vert : br__glsl_fs_vert, none, 0));
         fs = br__shader(e, BR__GL_FRAGMENT_SHADER, 1, br__src(&g->scratch, "", body, none, 0));
         break;
     }
@@ -5260,9 +5272,12 @@ static b32 br__targets(br_engine *e, br__view *v)
             g->bytes += px * 4;
         }
         g->hdr_fbo = br__fbo(f, g->hdr_tex, d);
-        g->acc_tex = br__tex2d(f, BR__GL_RGBA16F, rw, rh, BR__GL_LINEAR);
-        g->acc_fbo = br__fbo(f, g->acc_tex, 0);
-        g->bytes += px * 16;
+        g->bytes += px * 8;
+        if (feat & BR_REFINE) {
+            g->acc_tex = br__tex2d(f, BR__GL_RGBA16F, rw, rh, BR__GL_LINEAR);
+            g->acc_fbo = br__fbo(f, g->acc_tex, 0);
+            g->bytes += px * 8;
+        }
     }
     if (feat & BR_PREPASS) {
         g->pre_depth = br__tex2d(f, BR__GL_DEPTH_COMPONENT32F, rw, rh, BR__GL_LINEAR);   // planes stay planes
@@ -6338,7 +6353,8 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             f->DepthFunc(BR__GL_GREATER);
             f->DepthMask(0);
             f->ColorMask(1, 1, 1, 0);   // the tone map weight of what is under it stays
-            br__fullscreen(e, pgr);
+            f->UseProgram(pgr);
+            f->DrawArrays(BR__GL_TRIANGLES, 0, 6);
             f->ColorMask(1, 1, 1, 1);
             calls++;
             f->Disable(BR__GL_BLEND);
@@ -6412,7 +6428,21 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             }
         }
         unsigned pp = br__prog(e, BR__P_POST, 0), pc = br__prog(e, BR__P_COPY, 0);
-        if (pp && pc) {
+        b32 direct = !(feat & BR_REFINE);   // nothing to accumulate: straight to the output
+        if (pp && pc && direct) {
+            f->Viewport(0, 0, g->w, g->h);
+            f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->out_fbo);
+            f->Enable(BR__GL_FRAMEBUFFER_SRGB);
+            f->ProgramUniform1i(pp, br__loc(e, pp, "u_direct"), 1);
+            f->ProgramUniform1i(pp, br__loc(e, pp, "u_has_bloom"), (feat & BR_BLOOM) && g->nbloom > 0);
+            f->ProgramUniform1i(pp, br__loc(e, pp, "u_has_outline"), (feat & BR_OUTLINE) != 0);
+            f->BindTextureUnit(4, g->hdr_tex);
+            f->BindTextureUnit(5, g->nbloom ? g->bloom_tex[0] : g->hdr_tex);
+            f->BindTextureUnit(6, g->mask_tex ? g->mask_tex : G->dummy_ao);
+            br__fullscreen(e, pp);
+            calls++;
+        } else if (pp && pc) {
+            f->ProgramUniform1i(pp, br__loc(e, pp, "u_direct"), 0);
             f->Viewport(0, 0, g->rw, g->rh);
             f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->acc_fbo);
             f->ProgramUniform1i(pp, br__loc(e, pp, "u_has_bloom"), (feat & BR_BLOOM) && g->nbloom > 0);

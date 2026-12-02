@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include "../tests/scenes.h"
 
 static void diag(void *c, br_diag const *d) { (void)c; fprintf(stderr, "diag %d: %.*s\n", d->code, (int)d->msg.len, d->msg.data); }
@@ -148,6 +149,49 @@ static void run(char const *name, int w, int h, int frames)
     free(cu); free(cd); free(gp); free(wall);
 }
 
+// The HMI loop as an application runs it: draw when br_wake says, sleep
+// otherwise. 20 seconds: the hoists get one move at 2 s (about 4.5 s of
+// motion), then nothing. Reports CPU time, frames drawn, GPU busy time.
+static void hmi_loop(int w, int h)
+{
+    br_arena a = br_newarena(1 << 26);
+    br_host host = {0};
+    host.glproc = br_hostgl();
+    host.diag = diag;
+    br_engine *e = br_new(&a, 0, &host);
+    br_set_clock(e, br_hostclock, 0);
+    sc_line_t L = scene_line(e);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = w, .height = h, .features = BR_SHADOWS | BR_GRID});
+    br_view_camera(e, v, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
+    struct timespec c0, c1;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
+    double t0 = br_hostclock(0), gpu = 0, next_report = 2;
+    int frames = 0, wakeups = 0, moved = 0;
+    for (;;) {
+        double now = br_hostclock(0) - t0;
+        if (now >= 20) break;
+        if (!moved && now >= 2) { scene_line_move(e, &L, now, 0); moved = 1; }
+        br_update(e, now);
+        if (br_draw(e, v)) { frames++; glfinish(); gpu += br_view_stats(e, v).gpu_total_ms; }
+        wakeups++;
+        double wake = br_wake(e);
+        // a display-paced host waits for vsync (16.7 ms) while drawing, and
+        // sleeps until the next wake, or the next app event, otherwise
+        double until = wake <= now ? now + 1.0 / 60 : wake;
+        if (!moved && until > 2) until = 2;          // the app's own event (a PLC report)
+        if (until > now + 1) until = now + 1;        // and its 1 Hz housekeeping
+        if (until > 20) until = 20;
+        br_hostsleep(until - (br_hostclock(0) - t0));
+        if (now > next_report) next_report += 2;
+    }
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c1);
+    double cpu = (double)(c1.tv_sec - c0.tv_sec) + (double)(c1.tv_nsec - c0.tv_nsec) * 1e-9;
+    printf("hmi-loop  %dx%d  20 s: %d frames drawn, %d wakeups, process CPU %.0f ms (%.2f%% of one core), GPU busy ~%.0f ms\n",
+           w, h, frames, wakeups, cpu * 1e3, cpu / 20 * 100, gpu);
+    br_free(e);
+    br_freechain(&a);
+}
+
 int main(int argc, char **argv)
 {
     char const *which = argc > 1 ? argv[1] : "all";
@@ -156,6 +200,7 @@ int main(int argc, char **argv)
     if (!br_hostgl()) { printf("no headless GL\n"); return 1; }
     glfinish = (void (*)(void))br_hostgl()(0, "glFinish");
     printf("brayer bench on %s\n", br_hostgl_renderer());
+    if (!strcmp(which, "hmi-loop")) { hmi_loop(w, h); return 0; }
     char const *all[] = {"line", "line-rich", "cad", "game"};
     for (int i = 0; i < 4; i++)
         if (!strcmp(which, "all") || !strcmp(which, all[i])) run(all[i], w, h, frames);

@@ -23,7 +23,7 @@ checks = [
     ('mesh.frag', 'frag', []), ('mesh.frag', 'frag', ['BR_MASK']), ('mesh.frag', 'frag', ['BR_BLEND']),
     ('mesh.frag', 'frag', ['BR_DEPTH_ONLY']), ('mesh.frag', 'frag', ['BR_DEPTH_ONLY', 'BR_MASK']),
     ('mesh.frag', 'frag', ['BR_OUTLINE_PASS']),
-    ('line.vert', 'vert', []), ('line.frag', 'frag', []), ('fs.vert', 'vert', []),
+    ('line.vert', 'vert', []), ('line.frag', 'frag', []), ('fs.vert', 'vert', []), ('grid.vert', 'vert', []),
 ]
 for f in names:
     if f.endswith('.frag') and f not in ('mesh.frag', 'line.frag'): checks.append((f, 'frag', []))

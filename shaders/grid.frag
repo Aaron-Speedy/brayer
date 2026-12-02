@@ -1,7 +1,6 @@
-// An endless grid on y = 0: each pixel's ray meets the plane; lines are
-// antialiased by their screen-space width and fade with distance and
-// grazing angle. Writes depth, so it sits in the scene.
-in vec2 v_uv;
+// An endless grid on y = 0 (see grid.vert): lines antialiased by their
+// screen-space width, fading with distance and grazing angle.
+in vec3 v_world;
 layout(location = 0) out vec4 o_color;
 
 float br_gridline(vec2 p, float step)
@@ -14,14 +13,7 @@ float br_gridline(vec2 p, float step)
 
 void main()
 {
-    vec2 ndc = v_uv * 2.0 - 1.0;
-    vec4 p = u_ivp * vec4(ndc, 1.0, 1.0), q = u_ivp * vec4(ndc, 0.5, 1.0);
-    vec3 o = p.xyz / p.w, d = q.xyz / q.w - o;
-    if (abs(d.y) < 1e-9) discard;
-    float t = -o.y / d.y;
-    if (t <= 0.0) discard;
-    vec3 w = o + d * t;
-    vec4 c = u_vp * vec4(w, 1.0);
+    vec3 w = v_world;
     float step = u_grid.x;
     float l1 = br_gridline(w.xz, step), l10 = br_gridline(w.xz, step * 10.0);
     float dist = length(w - u_eye.xyz);
@@ -34,5 +26,4 @@ void main()
     if (ax.x < 1.0) { col = vec3(0.1, 0.2, 0.7); a = max(a, (1.0 - ax.x) * fade); }
     if (a <= 0.003) discard;
     o_color = vec4(col * a, a);   // a display color; alpha is masked off
-    gl_FragDepth = c.z / c.w;
 }
