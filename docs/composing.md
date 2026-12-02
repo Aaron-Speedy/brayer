@@ -9,7 +9,7 @@ built and run. Two views of one engine can differ in every feature.
 | Piece    | Made with          | What it is                                   |
 |----------|--------------------|----------------------------------------------|
 | engine   | `br_new`           | the scene, the GPU objects, fixed capacities |
-| mesh     | `br_mesh_make`, shapes | geometry, uploaded once                  |
+| mesh     | `br_mesh_make`     | geometry, uploaded once (also shapes)        |
 | texture  | `br_tex_make`      | a picture for materials                      |
 | material | `br_mat_make`      | how a surface looks                          |
 | shader   | `br_shader_make`   | your GLSL, run inside brayer's shading       |
@@ -27,19 +27,19 @@ br_mat red = br_mat_make(e, &(br_matdesc){.color = br_rgb(0xd04020)});
 
 ## Feature bits
 
-| Bit          | Passes added                                  | Cost (Vega 3, 1080p) |
-|--------------|-----------------------------------------------|----------------------|
-| none         | one MSAA forward pass into the output         | base                 |
-| `BR_SHADOWS` | sun cascades; spot and point light atlas      | 0.3-0.7 ms while things move, 0 when still |
-| `BR_GRID`    | an endless anti-aliased ground grid           | about 0.5 ms         |
-| `BR_SKY`     | the environment as background                 | about 0.3 ms         |
-| `BR_FOG`     | height fog in the shading                     | small                |
-| `BR_HDR`     | HDR target, tone mapping resolve, dithering   | about 1.5 ms         |
-| `BR_AO`      | depth pass, half-size occlusion, blur         | 2 ms + a depth pass  |
-| `BR_PREPASS` | depth first, then each pixel shaded once      | a depth pass; saves shading |
-| `BR_BLOOM`   | quarter-size blur chain                       | about 2.4 ms         |
-| `BR_OUTLINE` | mask of outlined nodes, edges in post         | about 0.5 ms         |
-| `BR_REFINE`  | accumulation of jittered frames when still    | one copy pass; frames only while refining |
+| Bit          | Passes added                    | GPU cost, Vega 3, 1080p   |
+|--------------|---------------------------------|---------------------------|
+| none         | one MSAA forward pass           | the base                  |
+| `BR_SHADOWS` | sun cascades; light atlas       | 0.3-0.7 ms moving, 0 still |
+| `BR_GRID`    | an anti-aliased ground grid     | about 0.5 ms              |
+| `BR_SKY`     | the environment as background   | about 0.3 ms              |
+| `BR_FOG`     | height fog in the shading       | small                     |
+| `BR_HDR`     | HDR target, tone mapping resolve | about 1.5 ms             |
+| `BR_AO`      | depth pass, occlusion, blur     | about 2 ms + depth pass   |
+| `BR_PREPASS` | depth first, shading once      | a depth pass; less shading |
+| `BR_BLOOM`   | quarter-size blur chain         | about 2.4 ms              |
+| `BR_OUTLINE` | outline mask, edges in post     | about 0.5 ms              |
+| `BR_REFINE`  | accumulation while still        | frames only while refining |
 
 `BR_AO`, `BR_BLOOM`, `BR_OUTLINE`, `BR_REFINE` and a render `scale` other
 than 1 imply `BR_HDR`. Measured costs are in `docs/performance.md`.

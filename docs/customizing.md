@@ -22,7 +22,8 @@ the world. Either may be empty.
 ```c
 br_shader stripes = br_shader_make(e,
     BR_S("void br_surface(inout br_surf s) {\n"
-         "  float k = step(0.5, fract(s.world.y * br_params[0].x - br_time()));\n"
+         "  float y = s.world.y * br_params[0].x - br_time();\n"
+         "  float k = step(0.5, fract(y));\n"
          "  s.color.rgb = mix(s.color.rgb, br_params[1].rgb, k);\n"
          "}"),
     BR_S(""));

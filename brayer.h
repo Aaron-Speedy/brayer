@@ -1,5 +1,6 @@
 // brayer.h: a 3D renderer for plant HMIs, CAD viewers and games, in C99
-// License: the Unlicense (public domain); see LICENSE.
+// License: the Unlicense (public domain); see LICENSE. The inflate in the
+// hosted layer is derived from Mark Adler's puff (zlib license, kept there).
 //
 // Brayer draws scenes of meshes, materials and lights with physically
 // based shading, shadows, image lighting and post effects, through OpenGL
@@ -712,7 +713,7 @@ typedef struct {
     int32_t commands;        // indirect draw commands submitted
     int32_t calls;           // GL draw calls made
     int64_t triangles;
-    int32_t shadow_maps_drawn;
+    int32_t shadow_maps_drawn;   // sun cascades and light atlas tiles redrawn
     int32_t refine_index;    // which refinement frame (0: not refining)
     int64_t gpu_bytes;       // GPU memory the engine and view hold
     int64_t frames_drawn, frames_skipped;
@@ -8219,8 +8220,36 @@ int32_t br_writepng(char const *path, int32_t w, int32_t h, uint8_t const *rgba)
 }
 
 
-// Inflate (RFC 1951), puff-style: canonical Huffman codes decoded by
-// counts, every read bounds-checked, output into a buffer of known size.
+// Inflate (RFC 1951): canonical Huffman codes decoded by counts, every
+// read bounds-checked, output into a buffer of known size.
+//
+// This inflate is derived from puff.c by Mark Adler, and is an altered
+// version of it (rewritten in brayer's style: bit reader, error handling
+// by return values, bounds on output, names). It is distributed under
+// puff's license, which is kept here as it requires:
+//
+//   Copyright (C) 2002-2013 Mark Adler, all rights reserved
+//   version 2.3, 21 Jan 2013
+//
+//   This software is provided 'as-is', without any express or implied
+//   warranty.  In no event will the author be held liable for any damages
+//   arising from the use of this software.
+//
+//   Permission is granted to anyone to use this software for any purpose,
+//   including commercial applications, and to alter it and redistribute it
+//   freely, subject to the following restrictions:
+//
+//   1. The origin of this software must not be misrepresented; you must not
+//      claim that you wrote the original software. If you use this software
+//      in a product, an acknowledgment in the product documentation would be
+//      appreciated but is not required.
+//   2. Altered source versions must be plainly marked as such, and must not be
+//      misrepresented as being the original software.
+//   3. This notice may not be removed or altered from any source distribution.
+//
+//   Mark Adler    madler@alumni.caltech.edu
+//
+// (End of the part under puff's license: br__inf through br__inflate.)
 typedef struct {
     uint8_t const *in;
     iz inlen, inpos;

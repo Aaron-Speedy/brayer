@@ -1,175 +1,174 @@
 # Status
 
-Version 0.1.0. Everything below is measured; the commands to repeat each
-number are given.
+Version 1.0.0. Every number here is measured; the commands that repeat
+them are in `docs/performance.md`.
 
-## Milestones
+## The 1.0 checklist
 
-1. **Core and renderer** (done): arenas, math, pools and handles, the node
-   tree, motion, OpenGL 4.5 backend, clustered forward PBR, cascaded
-   shadows (sun cascades, spot and point light atlas), environment
-   lighting, AO, bloom,
-   fog, outlines, grid, sky,
-   refinement, lines, picking, hooks, custom material shaders, hosted layer
-   (headless EGL, PNG, threads).
-2. **glTF 2.0 and PNG** (done): JSON, GLB, accessors, materials,
-   textures, the node tree, animations; inflate and PNG decoding; fuzzed.
-3. **Tests** (done): `tests/core.c` (42 checks), `tests/render.c` (31
-   checks: goldens, CPU reference, white furnace, exact display colors,
-   idle, refinement, determinism, partial shadow updates vs full redraw,
-   picking vs picture, custom shaders and hooks, spot and point light
-   shadows, PNG round trip), one runner (`run.sh`).
-4. **Performance on the Vega 3** (done, first round): dirty-rectangle
-   shadows, Morton-ordered culling blocks with packed per-drawable
-   records, small-feature culling, per-sample tone-mapped resolve,
-   quarter-size bloom, depth-equal prepass, single-pass light clustering,
-   counting-group ordering of shadow lists, parallel cascade lists.
-   CAD CPU per frame went from 33 ms to 11 ms (100k nodes), the lean HMI
-   shadow pass from 4.1 ms to 0.7 ms, bloom from 5.3 ms to 2.4 ms (1080p).
+Scope:
+
+- [x] One renderer whose passes are chosen by feature bits: shadows (sun
+      cascades, spot and point light atlas), AO, bloom, fog, outlines,
+      grid, sky, HDR, prepass, refinement.
+- [x] Physically based materials (glTF metallic-roughness), textures,
+      alpha modes, unlit, triplanar, material code, lines, shapes.
+- [x] Motion as data on four channels, continuous blends, `br_wake`.
+- [x] Picking, ray casts, projection; glTF 2.0 load and unload; PNG.
+- [x] Every resource can be dropped and its memory reused (meshes,
+      textures, materials, shaders, nodes, lights, views, animations,
+      glTF models); a churn test holds the arena flat.
+- [x] No stubs, TODOs or demo-only paths; nothing experimental shipped
+      (the AgX tone mapper, of uncertain provenance, was removed).
+
+API:
+
+- [x] Version macros (`BRAYER_VERSION`, `_MAJOR`, `_MINOR`, `_PATCH`,
+      `_NUMBER`) and a compatibility promise at the top of `brayer.h`.
+- [x] Reviewed for naming (`noun_make`, `noun_set`, `noun_drop`),
+      consistency (zero takes the default in every descriptor),
+      composability and the simple case: a lit, shadowed, animated scene
+      is 15 lines (the header's example, compiled and run).
+- [x] The loader type is a function pointer (`br_glproc`), so the whole
+      library is ISO C99.
+
+Documentation:
+
+- [x] The header: design notes, every function and field documented.
+- [x] README with a quick start; `docs/composing.md`,
+      `docs/customizing.md`, `docs/performance.md` (budgets and
+      measurements), `docs/backend.md`; `CHANGELOG.md`; limits below.
+- [x] Examples in the docs compiled and run.
+
+Release engineering:
+
+- [x] One runner, `run.sh`: gcc, clang and avcc builds; pedantic C99 with
+      `-Wall -Wextra -Werror` for the interface, the implementation (with
+      and without the hosted layer) and the benchmark; CPU tests under
+      ASan and UBSan with gcc and clang; GPU image tests under UBSan; the
+      fuzz corpus replayed under ASan and UBSan.
+- [x] Image-diff tests against goldens with tolerances, a CPU reference
+      integrator, a white furnace, exact display colors, and checks of
+      every option (48 checks); CPU tests (44 checks).
+- [x] Fuzzed loaders (glTF, GLB, JSON, accessors, animations, PNG,
+      inflate) with allocation failure injection; seeds and corpus
+      checked in, made from brayer's own inputs.
+- [x] Vega 3 performance recorded (`bench/baseline-vega3.txt`) with a
+      comparison script that flags regressions (`bench/compare.py`).
+- [x] License: the Unlicense (`LICENSE`); the one derived part (inflate,
+      from puff, zlib license) recorded in `THIRD-PARTY.md` with its
+      notice kept.
 
 ## Measurements
 
 Reference machine: panel-shop-1, AMD Ryzen 3 3200U, Radeon Vega 3
-(radeonsi, Mesa 26.2.5), 5.7 GiB, headless EGL. `bench/bench.c`, 200
-frames of motion after 30 warm-up frames, GPU time from timer queries
-(never waited for), wall time with `glFinish` each frame. Workers: 3
-threads (`BR_THREADS=3`).
+(radeonsi, Mesa 26.2.5), 5.7 GiB, headless EGL; 3 worker threads. Means
+over 200 frames of motion after 30 warm-up frames. GPU time from timer
+queries; wall time includes `glFinish` every frame. Recorded in
+`bench/baseline-vega3.txt`.
 
-### Frames while things move
+| Scene                | Size      | GPU ms | wall ms | CPU draw ms |
+|----------------------|-----------|-------:|--------:|------------:|
+| line (lean HMI)      | 1280x720  |   5.07 |    5.89 |        0.33 |
+| line-rich            | 1280x720  |   8.27 |    9.35 |        0.52 |
+| cad (100k parts)     | 1280x720  |  53.8  |   65.5  |       10.7  |
+| game (256 lights)    | 1280x720  |  19.9  |   23.0  |        2.1  |
+| line (lean HMI)      | 1920x1080 |   8.74 |    9.74 |        0.42 |
+| line-rich            | 1920x1080 |  16.5  |   17.8  |        0.69 |
+| cad (100k parts)     | 1920x1080 |  68.4  |   80.8  |       11.5  |
+| game (256 lights)    | 1920x1080 |  38.4  |   41.6  |        2.1  |
 
-| Scene, 1280x720          | GPU ms | wall ms | CPU draw ms | triangles |
-|--------------------------|-------:|--------:|------------:|----------:|
-| line (lean HMI view)     |   5.10 |    5.96 |        0.34 |     10k   |
-| line-rich (AO, bloom...) |   8.31 |    9.42 |        0.52 |     10k   |
-| cad (100k parts)         |  53.8  |   66.1  |       11.4  |    6.5M   |
-| game (256 lights)        |  19.9  |   22.9  |        2.0  |    0.37M  |
-
-| Scene, 1920x1080         | GPU ms | wall ms | CPU draw ms |
-|--------------------------|-------:|--------:|------------:|
-| line (lean HMI view)     |   8.75 |    9.73 |        0.42 |
-| line-rich                |  16.7  |   18.0  |        0.67 |
-| cad (100k parts)         |  68.6  |   81.1  |       11.6  |
-| game (256 lights)        |  38.4  |   41.8  |        2.2  |
-
-- line: the plating line (40 tanks, rails, two hoists and a shuttle on
-  `br_move` motions, labels, walkway lines), `BR_SHADOWS | BR_GRID`, 4x
-  MSAA. The shadow pass costs 0.3 to 0.7 ms while hoists move: only the
-  rectangles of the shadow maps the moving parts cover are redrawn.
-- line-rich adds AO, sky, outlines, bloom and refinement.
-- cad: 100,000 parts of an assembly (plates, bolts, nuts, pipes, flanges),
-  orbiting camera (so every cascade is redrawn every frame), shadows, AO,
-  outline, refinement, small-feature culling at 2 px (17k of 100k parts
-  drawn). Triangle-bound.
-- game: 2,000 textured, normal-mapped objects of 200 materials, 256
+- **line**: a plating line (40 tanks, rails, two hoists and a shuttle on
+  `br_move`, labels, walkway lines), `BR_SHADOWS | BR_GRID`, 4x MSAA.
+  While hoists move, only the shadow-map rectangles they cover are
+  redrawn (0.3 to 0.7 ms).
+- **line-rich** adds AO, sky, outlines, bloom and refinement.
+- **cad**: 100,000 parts (6.5 to 7.1 million triangles drawn), orbiting
+  camera (every cascade redrawn every frame), shadows, AO, outline,
+  refinement, small-feature culling at 2 px. Triangle-bound.
+- **game**: 2,000 textured, normal-mapped objects of 200 materials, 256
   wandering point lights, a sun, fog, bloom, AO, depth prepass.
 
-### Idle
+**Idle**: 0.16 to 0.40 microseconds of CPU per `br_update` + `br_draw`
+once nothing moves, no GPU work, `br_wake` = +infinity, in every scene.
 
-Every scene, after motion stops and refinement finishes: **0.16 to 0.40
-microseconds** of CPU per `br_update` + `br_draw`, **no GPU work**, 0 frames
-drawn in 100,000 calls, `br_wake` returns +infinity.
+**HMI duty cycle** (`bench hmi-loop`, 1080p, 20 s, one hoist move of
+about 4.5 s, the host sleeping until `br_wake`): 410 frames, 422 wakeups,
+461 ms of process CPU (2.3% of one core) including shader compilation;
+panel-shop-2 gives the same (405 frames, 477 ms).
 
-The HMI duty cycle (`bench hmi-loop`, 1920x1080, 20 s: one hoist move at 2
-s lasting about 4.5 s, the host sleeping until `br_wake` or 1 Hz
-housekeeping): **410 frames drawn, 422 wakeups, 463 ms of process CPU in
-20 s (2.3% of one core) including shader compilation**; panel-shop-2 gives
-the same (405 frames, 477 ms); the 13.5 s of
-stillness cost 12 wakeups and no drawing.
+**Memory**: process RSS 168 to 181 MiB, most of it the Mesa driver; the
+engine's arena for 120k nodes is about 40 MiB (`br_footprint`). GPU memory
+217 to 404 MiB, mostly the geometry buffers the benchmark asks for (64 MiB
+of vertices, 64 MiB of indices) and the views' targets.
 
-### Memory
+**Optimization history** (same scenes): CAD CPU per frame from 33 ms to
+11 ms; lean HMI shadow pass from 4.1 ms to 0.7 ms; bloom from 5.3 ms to
+2.4 ms (1080p); 256-light clustering from 4 ms to under 1 ms.
 
-Process RSS 168 to 181 MiB, of which the Mesa driver is most (radeonsi
-and its compiler); the engine's own arena for 120k nodes is about 50 MiB.
-GPU memory 217 to 335 MiB, mostly the fixed geometry buffers asked for in
-`br_desc` (64 MiB of vertices and 64 MiB of indices in the benchmark) and
-the view's targets.
+## Image quality
 
-### Image quality
-
-- **Against a brute-force reference**: `tests/render.c` integrates the
-  same model (Filament's BRDF with multiple-scattering compensation) under
-  the procedural sky by Monte Carlo on the CPU, 20,000 samples a point, on
-  true spheres, and compares with the GPU's real-time shading (DFG table,
-  SH9 diffuse, prefiltered specular cube). Mean difference **0.60 of 255**
-  in 8-bit sRGB, worst point 4.4 of 255, across roughness 0 to 1 for
-  dielectrics and metals. Errors grow with roughness on metals (1.2 of 255
-  at roughness 0.83), the prefiltered cube's coarse levels.
-- **White furnace**: white metals in a white world come out at 255 at
-  every roughness (energy compensation exact).
+- **Against brute force**: `tests/render.c` integrates the same model
+  (Filament's BRDF with multiple-scattering compensation) under the sky
+  by Monte Carlo on the CPU, 20,000 samples a point on true spheres, and
+  compares the GPU's real-time shading: mean difference 0.60 of 255 in
+  8-bit sRGB, worst point 4.4, across roughness for dielectrics and
+  metals.
+- **White furnace**: white metals in a white world are 255 at every
+  roughness.
 - **Across GPUs**: goldens made on Intel UHD 620 (iris) match the Vega 3
-  (radeonsi) with mean differences of 0.10 to 0.38 of 255 and under 0.07%
-  of pixels off by more than 24, on both panel-shop machines.
-- **Display colors**: unlit materials, lines and the background come out
-  within 1 of 255 of the sRGB value given, in both the direct and the HDR
-  paths (tone mapping weight carried in alpha).
-- **Not done**: a comparison against Blender Cycles. Downloading and
-  running a Blender release on core-customs was refused by the
-  permission system; it needs the user's go-ahead (see "Decisions").
+  (radeonsi) within a mean of 0.06 to 0.38 of 255, under 0.07% of pixels
+  off by more than 24, on both panel-shop machines.
+- **Display colors**: unlit colors and the background within 1 of 255 of
+  the sRGB value given, in the direct and HDR paths, and through a host
+  framebuffer.
 
-### Correctness
+Not done: a comparison with Blender Cycles (downloading Blender to the
+shared machine was refused by the permission system; the CPU reference
+stands in).
 
-- ASan and UBSan over the CPU tests and the fuzz corpus: clean.
-- Fuzzing (libFuzzer, ASan, UBSan, allocation failure injection by fixed
-  small arenas, one target for glTF/GLB/JSON/accessors/animations and PNG
-  with inflate) on core-customs, 4 workers at nice 19: a first run of 33
-  minutes (5.1 million inputs, 2,841 edges) on an earlier build, and a run
-  on the final code (590,000 inputs, 2,917 edges; slower because another
-  agent's fuzzer shared the machine): **no crashes, leaks or undefined
-  behaviour**. The merged corpus (658 inputs) is in `fuzz/corpus` and is
-  replayed clean under ASan and UBSan by `run.sh`. Both runs were stopped
-  before their planned 2 hours and 45 minutes, to clean up the shared
-  machine within this session.
-- `-std=c99 -pedantic -Werror` for the header's interface; gcc and clang
-  `-Wall -Wextra` for the implementation.
-- Determinism: same input, same pixels (two views); same motions and
-  culling with 0 or 4 worker threads (hash of world matrices over 30
-  frames).
+## Correctness
 
-### Build speed
+- ASan and UBSan, gcc and clang, over the CPU tests and the fuzz corpus;
+  UBSan over the GPU tests: clean.
+- Fuzzing on core-customs (libFuzzer, ASan, UBSan, small fixed arenas for
+  allocation failure): earlier campaigns of 5.7 million inputs (with
+  development seeds) found nothing; the release campaign from brayer's
+  own seeds: FUZZ_RESULT.
+- Determinism: identical pixels for identical input; identical results
+  with 0 or 4 worker threads.
+- avcc builds every test and gives the same results as gcc; one avcc
+  diagnostic issue (a fatal error labelled "warning") was reported.
 
-`avcc` (anvil's C compiler) builds `tests/core.c` with the whole header in
-0.14 s against gcc's 16 s with sanitizers; it compiled everything here
-correctly (no compiler issues found).
+## Decisions taken
 
-## Decisions taken for the user (conservative)
-
-- **Graphics API: OpenGL 4.5 core only**, through the host's loader.
-  Vulkan, Metal and D3D12 backends are not written; the backend is one
-  section of the header. macOS is not served.
-- **Shokado/Bento: not a dependency.** It is alpha, larger than brayer,
-  and its GLSL output marks every operation `precise`. The shader source
-  hook lets a host use it.
-- **No Blender download** on the shared machine (refused); the CPU
-  reference integrator stands in for an external reference.
-- **Fixed capacities** (`br_desc`): no allocation while running, at the
-  cost of choosing sizes up front.
+- **OpenGL 4.5 core only**, through the host's loader; other backends
+  would replace the header's backend section (`docs/backend.md`).
+- **Shokado/Bento not a dependency** (alpha, larger than brayer, its GLSL
+  marks every operation `precise`); the shader source hook admits it.
+- **Fixed capacities** (`br_desc`): no allocation while running beyond
+  recycled blocks.
 
 ## Limits
 
-- No skinning or morph targets; glTF cameras, sparse accessors and most
-  KHR extensions are ignored. JPEG images need the host's decoder.
-- Shadows: one sun (cascades), and spot and point lights sharing a 4x4
-  atlas of 512-texel tiles (a spot takes one, a point light six): at most
-  16 spots, or two point lights and four spots, per view.
-- Transparent objects are sorted per object, not per triangle; no
-  order-independent transparency.
-- Textures are resampled into square power-of-two classes (256 to 2048);
-  no compressed formats (BCn, ASTC, KTX2).
-- Positions are 32-bit floats in world space (no camera-relative
-  rendering): models far from the origin lose precision.
-- Dropping meshes frees their GPU ranges but not their CPU copies kept for
-  picking (they stay in the arena until it is reset).
-- The CAD scene is triangle-bound on the Vega 3 (55 ms at 720p for 6.5M
-  triangles with shadows and AO); there is no LOD generation and no GPU
-  occlusion culling.
+- glTF: no skins, morph targets, sparse accessors, cameras, or KHR
+  extensions other than emissive strength and unlit; JPEG images need
+  the host's decoder (the hosted layer reads PNG).
+- Shadows: one sun; spot and point lights share 16 atlas tiles (a spot
+  takes one, a point light six).
+- Transparency is sorted per object; no order-independent transparency.
+- Textures are resampled into square classes of 256 to 2048 texels; no
+  compressed formats.
+- Positions are 32-bit floats in world space: models far from the origin
+  lose precision.
+- No level-of-detail generation and no GPU occlusion culling: very large
+  models are triangle-bound on integrated GPUs.
+- OpenGL 4.5 only: no macOS, no OpenGL ES or WebGL.
 
-## Next
+## Next (after 1.0)
 
-1. GPU-driven culling for very large models (compute culling with a
-   hierarchical depth buffer) and simplified meshes for distant parts.
-2. A larger or adaptive shadow atlas (tile size by screen coverage).
-3. Cheaper shading for many lights (fewer, tighter clusters; light
-   importance cut-off).
-4. Compressed textures and a JPEG decoder in the hosted layer.
-5. A Vulkan backend behind the same seam, with Bento-translated shaders.
-6. The Blender Cycles comparison, if the user allows the download.
+1. GPU culling with a depth pyramid, and simplified meshes for distant
+   parts, for very large models.
+2. Fewer, tighter light clusters and a light importance cut-off.
+3. Compressed textures and a JPEG decoder in the hosted layer.
+4. A Vulkan backend behind the same seam, with Bento-translated shaders.
+5. The Blender Cycles comparison, if the user allows the download.

@@ -1,0 +1,53 @@
+render: 48 checks, 0 failed
+brayer bench on AMD Radeon Vega 3 Graphics (radeonsi, raven2, ACO, DRM 3.64, 7.2.15-1-omarchy)
+hmi-loop  1920x1080  20 s: 410 frames drawn, 422 wakeups, process CPU 461 ms (2.30% of one core), GPU busy ~4001 ms
+brayer bench on AMD Radeon Vega 3 Graphics (radeonsi, raven2, ACO, DRM 3.64, 7.2.15-1-omarchy)
+line      1280x720  build 91 ms  nodes 373 drawn 310 tris 0.01M cmds 8 calls 6
+  frame (motion): cpu update 0.020/0.042 ms  cpu draw 0.330/0.626 ms  gpu 5.07/5.29 ms  wall 5.89/6.66/8.22 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.05 shadow lists 0.05 submit 0.12 of 0.33 ms
+  gpu passes (last): shadow 0.68 prepass 0.00 ao 0.00 opaque 3.73 blend 0.03 post 0.66 ms; cascades drawn 2
+  idle: 0.401 us per update+draw, 0 frames drawn in 100000 (after 0 settling frames); wake never
+  memory: rss 176.5 MiB, gpu 217.0 MiB
+line-rich 1280x720  build 67 ms  nodes 373 drawn 310 tris 0.01M cmds 8 calls 21
+  frame (motion): cpu update 0.025/0.043 ms  cpu draw 0.515/0.809 ms  gpu 8.27/8.73 ms  wall 9.35/9.97/11.10 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.05 shadow lists 0.06 submit 0.30 of 0.52 ms
+  gpu passes (last): shadow 0.31 prepass 0.10 ao 0.96 opaque 4.05 blend 0.03 post 2.76 ms; cascades drawn 2
+  idle: 0.207 us per update+draw, 0 frames drawn in 100000 (after 16 settling frames); wake never
+  memory: rss 181.7 MiB, gpu 251.9 MiB
+cad       1280x720  build 214 ms  nodes 100000 drawn 17230 tris 6.52M cmds 17 calls 10
+  frame (motion): cpu update 0.002/0.003 ms  cpu draw 10.748/12.454 ms  gpu 53.82/55.66 ms  wall 65.48/67.75/69.04 ms (mean/p95[/max])
+  cpu draw (mean): cull 2.36 shadow lists 4.51 submit 0.18 of 10.75 ms
+  gpu passes (last): shadow 16.74 prepass 6.89 ao 0.83 opaque 24.15 blend 0.00 post 2.11 ms; cascades drawn 3
+  idle: 0.181 us per update+draw, 0 frames drawn in 100000 (after 16 settling frames); wake never
+  memory: rss 183.0 MiB, gpu 251.3 MiB
+game      1280x720  build 1069 ms  nodes 2257 drawn 1124 tris 0.37M cmds 5 calls 16
+  frame (motion): cpu update 0.212/0.277 ms  cpu draw 2.073/2.679 ms  gpu 19.87/20.44 ms  wall 22.99/24.22/28.69 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.15 shadow lists 0.18 submit 0.21 of 2.07 ms
+  gpu passes (last): shadow 0.00 prepass 3.02 ao 1.35 opaque 12.98 blend 0.00 post 2.68 ms; cascades drawn 0
+  idle: 0.161 us per update+draw, 0 frames drawn in 100000 (after 0 settling frames); wake never
+  memory: rss 185.3 MiB, gpu 330.7 MiB
+brayer bench on AMD Radeon Vega 3 Graphics (radeonsi, raven2, ACO, DRM 3.64, 7.2.15-1-omarchy)
+line      1920x1080  build 84 ms  nodes 373 drawn 310 tris 0.01M cmds 8 calls 6
+  frame (motion): cpu update 0.027/0.047 ms  cpu draw 0.416/0.668 ms  gpu 8.74/8.99 ms  wall 9.74/10.36/10.75 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.05 shadow lists 0.06 submit 0.18 of 0.42 ms
+  gpu passes (last): shadow 0.68 prepass 0.00 ao 0.00 opaque 6.66 blend 0.06 post 1.21 ms; cascades drawn 2
+  idle: 0.394 us per update+draw, 0 frames drawn in 100000 (after 0 settling frames); wake never
+  memory: rss 172.7 MiB, gpu 256.6 MiB
+line-rich 1920x1080  build 96 ms  nodes 373 drawn 310 tris 0.01M cmds 8 calls 21
+  frame (motion): cpu update 0.033/0.045 ms  cpu draw 0.687/0.902 ms  gpu 16.48/17.01 ms  wall 17.80/18.50/19.25 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.06 shadow lists 0.07 submit 0.41 of 0.69 ms
+  gpu passes (last): shadow 0.31 prepass 0.19 ao 2.17 opaque 7.42 blend 0.06 post 6.29 ms; cascades drawn 2
+  idle: 0.174 us per update+draw, 0 frames drawn in 100000 (after 16 settling frames); wake never
+  memory: rss 175.2 MiB, gpu 335.0 MiB
+cad       1920x1080  build 243 ms  nodes 100000 drawn 20023 tris 7.14M cmds 19 calls 10
+  frame (motion): cpu update 0.002/0.003 ms  cpu draw 11.496/13.357 ms  gpu 68.43/73.51 ms  wall 80.80/86.53/88.37 ms (mean/p95[/max])
+  cpu draw (mean): cull 2.68 shadow lists 4.93 submit 0.19 of 11.50 ms
+  gpu passes (last): shadow 16.58 prepass 8.89 ao 1.82 opaque 31.82 blend 0.00 post 4.49 ms; cascades drawn 3
+  idle: 0.171 us per update+draw, 0 frames drawn in 100000 (after 16 settling frames); wake never
+  memory: rss 181.2 MiB, gpu 333.7 MiB
+game      1920x1080  build 1075 ms  nodes 2257 drawn 1124 tris 0.37M cmds 5 calls 16
+  frame (motion): cpu update 0.225/0.288 ms  cpu draw 2.149/2.795 ms  gpu 38.35/39.19 ms  wall 41.62/42.89/43.42 ms (mean/p95[/max])
+  cpu draw (mean): cull 0.15 shadow lists 0.18 submit 0.21 of 2.15 ms
+  gpu passes (last): shadow 0.00 prepass 6.28 ao 3.49 opaque 23.99 blend 0.00 post 6.23 ms; cascades drawn 0
+  idle: 0.193 us per update+draw, 0 frames drawn in 100000 (after 0 settling frames); wake never
+  memory: rss 183.6 MiB, gpu 403.9 MiB

@@ -6,6 +6,9 @@ with integrated Vega 3) and for pictures that are mostly still. When
 nothing changes, a frame costs a fraction of a microsecond and no GPU work,
 and the engine tells the host when it next needs to draw.
 
+Version 1.0.0 (see `CHANGELOG.md`; the compatibility promise is at the
+top of `brayer.h`).
+
 A brayer is the printer's ink roller: it lays an even coat over every
 surface before the sheet is pressed. Its siblings `galley` (HTML and CSS
 layout) and `platen` (text input) are also parts of the press.
@@ -106,36 +109,60 @@ A lean HMI view is `BR_SHADOWS | BR_GRID`. A product viewer is
 - **Backend seam**: every GPU call is in one section of the header, the
   place for a Vulkan or Metal backend.
 
+## Documentation
+
+- `brayer.h`: the reference. Design notes at the top, every function and
+  field documented where it is declared.
+- `docs/composing.md`: views, feature bits and their costs, profiles for
+  HMIs, CAD and games, several views, motion.
+- `docs/customizing.md`: materials, material code, pass hooks, picking
+  and labels, host services, embedding in a window.
+- `docs/performance.md`: budgets, measurements, knobs, how to measure.
+- `docs/backend.md`: OpenGL requirements, threads and state, resources,
+  where another backend goes.
+- `STATUS.md`: the 1.0 checklist, measurements, limits, what is next.
+- `notes/research.md`: what the best renderers do, and what brayer takes.
+
 ## Building and testing
 
-The header needs C99, `<math.h>` and `<string.h>`. The hosted layer needs
-POSIX (`-D_POSIX_C_SOURCE=200809L`), pthreads, and `libEGL.so.1` at run
-time (loaded with `dlopen`; no link flags).
+The header needs C99, `<math.h>` and `<string.h>`; it compiles cleanly
+with `-std=c99 -pedantic -Wall -Wextra`. The hosted layer needs POSIX
+(`-D_POSIX_C_SOURCE=200809L`), pthreads, and `libEGL.so.1` at run time
+(loaded with `dlopen`; no link flags). Code that fills brayer's
+descriptors partly (as intended: zero is the default) should build with
+`-Wno-missing-field-initializers` under clang's `-Wextra`.
 
 ```sh
-./run.sh          # ASan/UBSan CPU tests, GPU image tests, fuzz corpus
-./run.sh quick    # fast builds with avcc, no sanitizers
+./run.sh          # the release check: gcc, clang and avcc builds, ASan and
+                  # UBSan, GPU image tests, fuzz corpus replay
+./run.sh quick    # the fast loop: avcc builds of the tests
 python3 tools/embed.py   # after editing shaders/: check and embed them
+python3 tools/seeds.py   # regenerate the fuzz seeds
+python3 bench/compare.py bench/baseline-vega3.txt run.txt   # regressions
 ```
 
 Tests render headless (EGL surfaceless); nothing opens a window.
 
 ## Layout
 
-| Path               | What                                              |
-|--------------------|---------------------------------------------------|
-| `brayer.h`         | the library (design notes at the top)             |
-| `shaders/`         | GLSL sources, embedded into the header            |
-| `tests/core.c`     | CPU tests: motion, tree, picking, limits, threads |
-| `tests/render.c`   | GPU tests: goldens, reference, exactness, idle    |
-| `tests/scenes.h`   | the test and benchmark scenes                     |
-| `bench/bench.c`    | benchmarks and the HMI duty-cycle loop            |
-| `fuzz/fuzz.c`      | the parsers' fuzz target, with a corpus           |
-| `notes/research.md`| what the best renderers do, and what brayer takes |
-| `STATUS.md`        | milestones, measurements, what is next            |
+| Path                 | What                                            |
+|----------------------|-------------------------------------------------|
+| `brayer.h`           | the library                                     |
+| `shaders/`           | GLSL sources, embedded into the header          |
+| `docs/`              | the guides                                      |
+| `tests/core.c`       | CPU tests: motion, tree, picking, limits, churn |
+| `tests/render.c`     | GPU tests: goldens, reference, options, idle    |
+| `tests/scenes.h`     | the test and benchmark scenes                   |
+| `tests/golden/`      | golden images                                   |
+| `bench/`             | benchmarks, the Vega 3 baseline, comparison     |
+| `fuzz/`              | the parsers' fuzz target, seeds and corpus      |
+| `tools/`             | shader embedding, fuzz seed generation          |
+| `notes/research.md`  | research behind the design                      |
 
 ## License
 
-The Unlicense: brayer is in the public domain (see `LICENSE`). It
-contains no third-party code or assets; algorithms taken from
-publications are credited in `THIRD-PARTY.md`.
+The Unlicense: brayer is in the public domain (see `LICENSE`), except the
+PNG inflate in the optional hosted layer, which is derived from Mark
+Adler's puff and keeps its zlib license (permissive; its notice is in the
+header). `THIRD-PARTY.md` records it and credits the published methods
+brayer implements. No third-party assets are distributed.

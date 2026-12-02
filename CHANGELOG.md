@@ -1,0 +1,59 @@
+# Changelog
+
+Versions follow semantic versioning; the compatibility promise is at the
+top of `brayer.h` (by `BRAYER_VERSION`).
+
+## 1.0.0
+
+The first release.
+
+Rendering:
+
+- OpenGL 4.5 core backend through the host's loader; headless EGL in the
+  hosted layer.
+- Clustered forward shading with MSAA; Filament's material model with
+  multiple-scattering compensation; image lighting from spherical
+  harmonics and a prefiltered cube; procedural sky, uniform color or HDR
+  picture environments.
+- Shadows: the sun's stable cascades with dirty-rectangle updates; spot
+  and point lights in a cached 16-tile atlas.
+- Feature bits per view: shadows, ambient occlusion, bloom, fog,
+  outlines, grid, sky, HDR, depth prepass, refinement of still pictures.
+- Exact display colors (unlit materials, lines, grid, background) in every
+  path; PBR Neutral, ACES and linear tone mapping.
+- Multi-draw-indirect submission; culling over packed, Morton-ordered
+  blocks; small-feature culling; idle frames that cost no GPU work.
+
+Scene and motion:
+
+- Node tree with meshes, materials, tint, flags, layers; shapes; line
+  meshes; textures in size-class arrays.
+- Motion as data (hold, tween, rate with soft limits, wave, keyframed
+  path) on position, rotation, scale and tint, with continuous blends;
+  `br_wake` for hosts that sleep.
+- Picking and ray casts on the CPU with per-mesh BVHs; projection to
+  pixels.
+- glTF 2.0 loading and unloading; PNG reading and writing.
+
+Extension:
+
+- Material shaders (surface and vertex GLSL), pass hooks, a shader source
+  hook, host workers, host-provided memory.
+
+Release engineering:
+
+- One test runner (`run.sh`): gcc, clang and avcc builds, pedantic C99
+  with warnings as errors, ASan and UBSan, image tests against goldens
+  and a CPU reference integrator, fuzz corpus replay.
+- Fuzzed parsers (glTF, JSON, PNG, inflate) with allocation failure
+  injection; the corpus is checked in.
+- Benchmarks with a recorded Vega 3 baseline and a comparison script.
+
+Before 1.0 (development history in git): `br_material` became
+`br_mat_make`, `br_matdefaults` `br_mat_defaults`, `br_env` `br_env_set`,
+`br_view_camera` `br_view_set_camera`, `br_view_getcamera`
+`br_view_get_camera`, `br_node_flags` `br_node_set_flags`, `br_node_tint`
+`br_node_set_tint`, `br_set_clock` `br_clock_set`; `br_node_position` was
+removed (use `br_shown`); `br_desc.keep_geometry` became
+`no_pick_geometry`; `br_host.glproc` returns a function pointer
+(`br_glproc`); the AgX tone mapper was removed.
