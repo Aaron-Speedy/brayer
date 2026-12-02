@@ -105,15 +105,24 @@
 // Smith visibility, Schlick Fresnel, Lambert diffuse, multiple-scattering
 // energy compensation). Image lighting from spherical harmonics (diffuse)
 // and a prefiltered cubemap (specular). The sun casts stable cascaded
-// shadows, re-drawn only when something in a cascade moved. Ambient
-// occlusion, bloom, fog, outlines and refinement are passes a view turns
-// on with feature bits. All draws of a pipeline go to the GPU in one
-// multi-draw-indirect call; per-object data lives in storage buffers.
+// shadows; spot and point lights share an atlas of shadow tiles; every
+// shadow map is re-drawn only where something in it moved (for the sun,
+// only the rectangle the moving parts covered). Ambient occlusion,
+// bloom, fog, outlines and refinement are passes a view turns on with
+// feature bits. All draws of a pipeline go to the GPU in one
+// multi-draw-indirect call; per-object data lives in storage buffers;
+// culling streams through packed per-drawable records in Morton order,
+// taking or leaving whole blocks of 64.
 //
-// Composability. A view's features choose its passes. A lean HMI view
-// (BR_MSAA only) is one forward pass straight into its output; a rich
-// view adds a depth prepass, ambient occlusion, an HDR target, bloom and
-// tone mapping. Views of one engine share the scene and may differ in
+// Display colors. Unlit materials, lines, the grid and the background are
+// shown exactly as given (within one step of 8 bits): the HDR target's
+// alpha carries how much of each sample is lit, and only that part is
+// tone mapped.
+//
+// Composability. A view's features choose its passes. A lean HMI view (no
+// feature bits, or BR_SHADOWS | BR_GRID) is one MSAA forward pass straight
+// into its output; a rich view adds an HDR target with a tone mapping
+// resolve, ambient occlusion, bloom, a depth prepass. Views of one engine share the scene and may differ in
 // every feature, so one app can show a plain overview and a detailed
 // close-up. Applications add their own GLSL to materials (surface and
 // vertex functions, compiled into brayer's shaders and lit by its
