@@ -9,11 +9,19 @@ layout(binding = 4) uniform sampler2D br_depth;
 uniform float u_radius;
 uniform vec2 u_src_px;   // 1 / the depth texture's size
 
+// View-space position from depth with the projection's own terms (no
+// matrix products): perspective zv = -P14 / (d + P10), x and y back
+// through the jittered projection; orthographic zv = (d - P14) / P10.
 vec3 br_vpos(vec2 uv)
 {
-    float z = textureLod(br_depth, uv, 0.0).r;
-    vec4 p = u_ivp * vec4(uv * 2.0 - 1.0, z, 1.0);
-    return (u_view * vec4(p.xyz / p.w, 1.0)).xyz;
+    float d = textureLod(br_depth, uv, 0.0).r;
+    vec2 ndc = uv * 2.0 - 1.0;
+    if (u_proj[3][3] == 0.0) {
+        float zv = -u_proj[3][2] / (d + u_proj[2][2]);
+        return vec3(-zv * (ndc.x + u_proj[2][0]) / u_proj[0][0], -zv * (ndc.y + u_proj[2][1]) / u_proj[1][1], zv);
+    }
+    float zv = (d - u_proj[3][2]) / u_proj[2][2];
+    return vec3((ndc.x - u_proj[3][0]) / u_proj[0][0], (ndc.y - u_proj[3][1]) / u_proj[1][1], zv);
 }
 
 void main()
@@ -33,7 +41,7 @@ void main()
     vec3 T2 = T * cos(ang) + B * sin(ang), B2 = cross(N, T2);
     float radius = u_radius;
     float occ = 0.0;
-    const int NS = 12;
+    const int NS = 8;
     for (int i = 0; i < NS; i++) {
         float f = (float(i) + 0.5) / float(NS);
         float a = float(i) * 2.39996323;

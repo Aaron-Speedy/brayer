@@ -570,14 +570,16 @@ typedef struct {
 // Vega 3 at 1280x720 (STATUS.md has the numbers).
 enum {
     BR_SHADOWS = 1 << 0,   // the sun's cascaded shadows
-    BR_AO      = 1 << 1,   // screen-space ambient occlusion (adds a depth prepass)
+    BR_AO      = 1 << 1,   // screen-space ambient occlusion (adds a depth pass)
     BR_BLOOM   = 1 << 2,   // bright light spills (HDR target)
     BR_FOG     = 1 << 3,   // height fog, lit by the sun
     BR_OUTLINE = 1 << 4,   // outlines round BR_OUTLINEn nodes
     BR_REFINE  = 1 << 5,   // still pictures converge to supersampled ones
     BR_SKY     = 1 << 6,   // the environment is the background
     BR_GRID    = 1 << 7,   // an endless ground grid at y = 0
-    BR_PREPASS = 1 << 8,   // depth prepass (less overdraw for costly shading)
+    BR_PREPASS = 1 << 8,   // depth first, then each pixel shaded once (worth
+                           // it with many lights or costly materials; costs
+                           // a pass over the geometry)
     BR_HDR     = 1 << 9,   // HDR target and separate tone mapping pass
                            // (implied by BLOOM, AO, OUTLINE, REFINE)
 };
@@ -3611,11 +3613,19 @@ static char const br__glsl_ao_frag[] =
     "uniform float u_radius;\n"
     "uniform vec2 u_src_px;   // 1 / the depth texture's size\n"
     "\n"
+    "// View-space position from depth with the projection's own terms (no\n"
+    "// matrix products): perspective zv = -P14 / (d + P10), x and y back\n"
+    "// through the jittered projection; orthographic zv = (d - P14) / P10.\n"
     "vec3 br_vpos(vec2 uv)\n"
     "{\n"
-    "    float z = textureLod(br_depth, uv, 0.0).r;\n"
-    "    vec4 p = u_ivp * vec4(uv * 2.0 - 1.0, z, 1.0);\n"
-    "    return (u_view * vec4(p.xyz / p.w, 1.0)).xyz;\n"
+    "    float d = textureLod(br_depth, uv, 0.0).r;\n"
+    "    vec2 ndc = uv * 2.0 - 1.0;\n"
+    "    if (u_proj[3][3] == 0.0) {\n"
+    "        float zv = -u_proj[3][2] / (d + u_proj[2][2]);\n"
+    "        return vec3(-zv * (ndc.x + u_proj[2][0]) / u_proj[0][0], -zv * (ndc.y + u_proj[2][1]) / u_proj[1][1], zv);\n"
+    "    }\n"
+    "    float zv = (d - u_proj[3][2]) / u_proj[2][2];\n"
+    "    return vec3((ndc.x - u_proj[3][0]) / u_proj[0][0], (ndc.y - u_proj[3][1]) / u_proj[1][1], zv);\n"
     "}\n"
     "\n"
     "void main()\n"
@@ -3635,7 +3645,7 @@ static char const br__glsl_ao_frag[] =
     "    vec3 T2 = T * cos(ang) + B * sin(ang), B2 = cross(N, T2);\n"
     "    float radius = u_radius;\n"
     "    float occ = 0.0;\n"
-    "    const int NS = 12;\n"
+    "    const int NS = 8;\n"
     "    for (int i = 0; i < NS; i++) {\n"
     "        float f = (float(i) + 0.5) / float(NS);\n"
     "        float a = float(i) * 2.39996323;\n"
@@ -3690,12 +3700,35 @@ static char const br__glsl_bloomdown_frag[] =
     "layout(binding = 4) uniform sampler2D br_src;\n"
     "uniform int u_first;\n"
     "uniform vec2 u_src_px;   // 1 / the source's size\n"
+    "layout(binding = 7) uniform sampler2DMS br_ms;\n"
+    "uniform int u_ms;        // first level from the multisampled picture\n"
     "\n"
     "vec3 br_t(vec2 o) { return textureLod(br_src, v_uv + o * u_src_px, 0.0).rgb; }\n"
-    "float br_k(vec3 c) { return u_first != 0 ? 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722))) : 1.0; }\n"
+    "float br_k(vec3 c) { return 1.0; }\n"
+    "\n"
+    "// The first level, a quarter of the picture's size: four taps, each the\n"
+    "// middle of a 2x2 block of a 4x4 (bilinear on a plain picture, sample 0\n"
+    "// of a multisampled one), each weighted by 1/(1 + luma) (Karis) so a lone\n"
+    "// bright pixel cannot flicker.\n"
+    "vec3 br_first()\n"
+    "{\n"
+    "    vec3 s = vec3(0.0);\n"
+    "    float w = 0.0;\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        vec2 o = vec2((i & 1) == 0 ? -1.0 : 1.0, (i & 2) == 0 ? -1.0 : 1.0);\n"
+    "        vec3 c;\n"
+    "        if (u_ms != 0) c = texelFetch(br_ms, ivec2(v_uv / u_src_px + o), 0).rgb;\n"
+    "        else c = textureLod(br_src, v_uv + o * u_src_px, 0.0).rgb;\n"
+    "        float k = 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)));\n"
+    "        s += c * k;\n"
+    "        w += k;\n"
+    "    }\n"
+    "    return s / w;\n"
+    "}\n"
     "\n"
     "void main()\n"
     "{\n"
+    "    if (u_first != 0) { o_color = vec4(br_first(), 1.0); return; }\n"
     "    vec3 a = br_t(vec2(-2, 2)), b = br_t(vec2(0, 2)), c = br_t(vec2(2, 2));\n"
     "    vec3 d = br_t(vec2(-2, 0)), e = br_t(vec2(0, 0)), f = br_t(vec2(2, 0));\n"
     "    vec3 g = br_t(vec2(-2, -2)), h = br_t(vec2(0, -2)), i = br_t(vec2(2, -2));\n"
@@ -4478,6 +4511,10 @@ static char const br__glsl_mesh_vert[] =
     "layout(location = 4) in vec4 a_col;\n"
     "layout(location = 5) in uint a_slot;\n"
     "\n"
+    "// identical depth from every program that draws these vertices (the\n"
+    "// prepass and the main pass test depth for equality)\n"
+    "invariant gl_Position;\n"
+    "\n"
     "out vec3 v_world;\n"
     "out vec3 v_nrm;\n"
     "out vec4 v_tan;\n"
@@ -4537,26 +4574,45 @@ static char const br__glsl_post_frag[] =
     "layout(binding = 4) uniform sampler2D br_hdr;\n"
     "layout(binding = 5) uniform sampler2D br_bloomtex;\n"
     "layout(binding = 6) uniform sampler2D br_mask;\n"
+    "layout(binding = 7) uniform sampler2DMS br_ms;\n"
+    "uniform int u_samples;   // >1: read the multisampled picture, tone mapping each sample\n"
     "uniform int u_has_bloom;\n"
     "uniform int u_has_outline;\n"
     "uniform int u_direct;   // 1: straight to the sRGB output, dithered (not refining)\n"
     "\n"
     "void main()\n"
     "{\n"
-    "    vec4 h = textureLod(br_hdr, v_uv, 0.0);\n"
-    "    vec3 c = h.rgb;\n"
-    "    if (u_has_bloom != 0) c = mix(c, textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y, u_bloom.x);\n"
-    "    // alpha: how much of the pixel is lit (tone mapped) rather than a\n"
+    "    vec3 bl = u_has_bloom != 0 ? textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y : vec3(0.0);\n"
+    "    float bw = u_has_bloom != 0 ? u_bloom.x : 0.0;\n"
+    "    // alpha: how much of the sample is lit (tone mapped) rather than a\n"
     "    // display color (unlit things, lines, the background), shown as given\n"
-    "    c = mix(h.rgb, br_tonemap(c), clamp(h.a, 0.0, 1.0));\n"
+    "    vec3 c;\n"
+    "    if (u_samples > 1) {\n"
+    "        // the resolve after tone mapping: edges between bright and dark\n"
+    "        // average as they will be seen, not as light\n"
+    "        ivec2 t = ivec2(v_uv * vec2(textureSize(br_ms)));\n"
+    "        c = vec3(0.0);\n"
+    "        for (int i = 0; i < u_samples; i++) {\n"
+    "            vec4 h = texelFetch(br_ms, t, i);\n"
+    "            c += mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));\n"
+    "        }\n"
+    "        c /= float(u_samples);\n"
+    "    } else {\n"
+    "        vec4 h = textureLod(br_hdr, v_uv, 0.0);\n"
+    "        c = mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));\n"
+    "    }\n"
     "    if (u_has_outline != 0) {\n"
     "        vec2 px = u_viewport.zw;\n"
     "        float m0 = textureLod(br_mask, v_uv, 0.0).r;\n"
     "        float w = u_outline_p.x;\n"
-    "        // the strongest group near this pixel that differs from it\n"
+    "        // the strongest group near this pixel that differs from it; four\n"
+    "        // taps first decide whether there can be any (most pixels: none)\n"
     "        float best = 0.0, cov = 0.0;\n"
     "        const int N = 12;\n"
-    "        for (int i = 0; i < N; i++) {\n"
+    "        float any4 = abs(textureLod(br_mask, v_uv + vec2(w, 0.0) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, 0.0) * px, 0.0).r - m0)\n"
+    "                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)\n"
+    "                   + abs(textureLod(br_mask, v_uv + vec2(w, w) * 0.7 * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, w) * 0.7 * px, 0.0).r - m0);\n"
+    "        for (int i = 0; i < N && any4 > 0.0; i++) {\n"
     "            float a = float(i) * 6.2831853 / float(N);\n"
     "            vec2 o = vec2(cos(a), sin(a)) * w * px;\n"
     "            float m = textureLod(br_mask, v_uv + o, 0.0).r;\n"
@@ -4719,7 +4775,7 @@ static char const br__glsl_sky_frag[] =
 
 enum {
     BR__GL_DEPTH_TEST = 0x0B71, BR__GL_CULL_FACE = 0x0B44, BR__GL_BLEND = 0x0BE2, BR__GL_BACK = 0x0405,
-    BR__GL_GREATER = 0x0204, BR__GL_GEQUAL = 0x0206, BR__GL_LEQUAL = 0x0203, BR__GL_LESS = 0x0201, BR__GL_ALWAYS = 0x0207,
+    BR__GL_GREATER = 0x0204, BR__GL_EQUAL = 0x0202, BR__GL_GEQUAL = 0x0206, BR__GL_LEQUAL = 0x0203, BR__GL_LESS = 0x0201, BR__GL_ALWAYS = 0x0207,
     BR__GL_ONE = 1, BR__GL_ONE_MINUS_SRC_ALPHA = 0x0303, BR__GL_CONSTANT_ALPHA = 0x8003, BR__GL_ONE_MINUS_CONSTANT_ALPHA = 0x8004,
     BR__GL_POLYGON_OFFSET_FILL = 0x8037, BR__GL_DEPTH_CLAMP = 0x864F, BR__GL_FRAMEBUFFER_SRGB = 0x8DB9,
     BR__GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F, BR__GL_LOWER_LEFT = 0x8CA1, BR__GL_ZERO_TO_ONE = 0x935F,
@@ -4774,7 +4830,7 @@ struct br__gl {
     iz       cap_slots, cap_cmds, cap_lights, cap_clusters, cap_lidx;
     unsigned tarr[2][4];             // material texture arrays: linear, sRGB
     int32_t  tcap[2][4];
-    unsigned sampler, dummy_arr, dummy_shadow, dummy_ao, dummy_2d;
+    unsigned sampler, dummy_arr, dummy_shadow, dummy_ao, dummy_2d, dummy_ms;
     unsigned envsrc, envspec, envimg, dfg;
     int32_t  envimg_w, envimg_h;
     br__progent progs[256];
@@ -4899,6 +4955,8 @@ static b32 br__gl_init(br_engine *e)
     f->CreateTextures(BR__GL_TEXTURE_2D, 1, &g->dummy_ao);
     f->TextureStorage2D(g->dummy_ao, 1, BR__GL_RGBA8, 1, 1);
     f->TextureSubImage2D(g->dummy_ao, 0, 0, 0, 1, 1, BR__GL_RGBA, BR__GL_UNSIGNED_BYTE, white);
+    f->CreateTextures(BR__GL_TEXTURE_2D_MULTISAMPLE, 1, &g->dummy_ms);
+    f->TextureStorage2DMultisample(g->dummy_ms, 2, BR__GL_RGBA8, 1, 1, 1);
     f->Enable(BR__GL_TEXTURE_CUBE_MAP_SEAMLESS);
     // the environment cubes and the DFG table
     f->CreateTextures(BR__GL_TEXTURE_CUBE_MAP, 1, &g->envsrc);
@@ -4931,7 +4989,7 @@ static void br__gl_free(br_engine *e)
     f->DeleteBuffers((int)BR__COUNT(bufs), bufs);
     f->DeleteVertexArrays(1, &g->vao);
     for (int s = 0; s < 2; s++) f->DeleteTextures(4, g->tarr[s]);
-    unsigned tex[] = {g->dummy_arr, g->dummy_shadow, g->dummy_ao, g->envsrc, g->envspec, g->envimg, g->dfg};
+    unsigned tex[] = {g->dummy_arr, g->dummy_shadow, g->dummy_ao, g->dummy_ms, g->envsrc, g->envspec, g->envimg, g->dfg};
     f->DeleteTextures((int)BR__COUNT(tex), tex);
     for (int32_t i = 0; i < g->nprogs; i++) f->DeleteProgram(g->progs[i].prog);
     e->gl = 0;
@@ -5220,7 +5278,6 @@ static uint32_t br__feat(br__view *v)
     uint32_t f = v->d.features;
     if (f & (BR_BLOOM | BR_AO | BR_OUTLINE | BR_REFINE)) f |= BR_HDR;
     if (v->d.scale > 0 && v->d.scale != 1) f |= BR_HDR;
-    if (f & BR_AO) f |= BR_PREPASS;
     return f;
 }
 
@@ -5279,7 +5336,7 @@ static b32 br__targets(br_engine *e, br__view *v)
             g->bytes += px * 8;
         }
     }
-    if (feat & BR_PREPASS) {
+    if (feat & BR_AO) {   // the prepass depth, single-sampled, for occlusion
         g->pre_depth = br__tex2d(f, BR__GL_DEPTH_COMPONENT32F, rw, rh, BR__GL_LINEAR);   // planes stay planes
         g->pre_fbo = br__fbo(f, 0, g->pre_depth);
         g->bytes += px * 4;
@@ -5293,9 +5350,9 @@ static b32 br__targets(br_engine *e, br__view *v)
         g->bytes += (int64_t)aw * ah * 8;
     }
     if (feat & BR_BLOOM) {
-        int32_t bw = rw / 2, bh = rh / 2;
+        int32_t bw = rw / 4, bh = rh / 4;   // from a quarter of the picture down
         g->nbloom = 0;
-        while (g->nbloom < 6 && bw >= 4 && bh >= 4) {
+        while (g->nbloom < 5 && bw >= 4 && bh >= 4) {
             g->bloom_tex[g->nbloom] = br__tex2d(f, BR__GL_RGBA16F, bw, bh, BR__GL_LINEAR);
             g->bloom_fbo[g->nbloom] = br__fbo(f, g->bloom_tex[g->nbloom], 0);
             g->bytes += (int64_t)bw * bh * 8;
@@ -5925,8 +5982,9 @@ static void br__readtimes(br_engine *e, br__view *v)
     g->qused[s] = 0;
 }
 
+// lines: 0 meshes only, 1 meshes and lines, 2 lines only.
 static void br__draw_batches(br_engine *e, br__lists const *L, int32_t b0, int32_t b1, int32_t kind, int32_t alpha_lo,
-                             int32_t alpha_hi, b32 lines_too, int64_t *tris, int32_t *calls)
+                             int32_t alpha_hi, int32_t lines_too, int64_t *tris, int32_t *calls)
 {
     br__glf *f = &e->gl->f;
     for (int32_t b = b0; b < b1; b++) {
@@ -5934,7 +5992,7 @@ static void br__draw_batches(br_engine *e, br__lists const *L, int32_t b0, int32
         int32_t alpha = (bt->pipe >> 7) & 3;
         if (alpha < alpha_lo || alpha > alpha_hi) continue;
         b32 lines = (bt->pipe & 2) != 0;
-        if (lines && !lines_too) continue;
+        if (lines ? !lines_too : lines_too == 2) continue;
         int32_t pk = lines ? BR__P_LINE : kind;
         int32_t pp = kind == BR__P_OUTLINE ? (bt->pipe & 1) : (kind == BR__P_MESH ? bt->pipe : (bt->pipe & ~2));
         if (kind != BR__P_MESH && alpha == 2) pp = pp & ~(3 << 7);
@@ -6287,12 +6345,30 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     f->Enable(BR__GL_DEPTH_TEST);
     f->DepthFunc(BR__GL_GREATER);
     float zero4[4] = {0, 0, 0, 0}, zero = 0;
-    if (feat & BR_PREPASS) {
+    unsigned mfbo = g->msaa > 1 ? g->ms_fbo : g->post ? g->hdr_fbo : g->out_fbo;
+    unsigned mdepth = g->msaa > 1 ? g->ms_depth : g->post ? g->ms_depth : g->out_depth;
+    b32 pre = (feat & BR_PREPASS) != 0;
+    if (!pre && (feat & BR_AO)) {
+        // occlusion alone: a single-sampled depth pass of its own (cheaper
+        // than a multisampled prepass when geometry, not shading, costs)
         f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->pre_fbo);
         f->ClearNamedFramebufferfv(g->pre_fbo, BR__GL_DEPTH, 0, &zero);
         f->ColorMask(0, 0, 0, 0);
         br__draw_batches(e, &L, mb0, mb1, BR__P_DEPTH, 0, 1, 0, 0, &calls);
         f->ColorMask(1, 1, 1, 1);
+    }
+    if (pre) {
+        // depth first, into the main pass's own depth: the main pass then
+        // shades each pixel once (depth equal), however deep the overdraw
+        f->BindFramebuffer(BR__GL_FRAMEBUFFER, mfbo);
+        f->ClearNamedFramebufferfv(mfbo, BR__GL_DEPTH, 0, &zero);
+        f->ColorMask(0, 0, 0, 0);
+        br__draw_batches(e, &L, mb0, mb1, BR__P_DEPTH, 0, 1, 0, 0, &calls);
+        f->ColorMask(1, 1, 1, 1);
+        if (g->pre_fbo) {   // a single-sampled copy for occlusion
+            f->BlitNamedFramebuffer(mfbo, g->pre_fbo, 0, 0, g->rw, g->rh, 0, 0, g->rw, g->rh, BR__GL_DEPTH_BUFFER_BIT, BR__GL_NEAREST);
+            calls++;
+        }
     }
     br__mark(e, g, 2);
     if (feat & BR_AO) {
@@ -6321,8 +6397,6 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     }
     br__mark(e, g, 3);
     // the main pass
-    unsigned mfbo = g->msaa > 1 ? g->ms_fbo : g->post ? g->hdr_fbo : g->out_fbo;
-    unsigned mdepth = g->msaa > 1 ? g->ms_depth : g->post ? g->ms_depth : g->out_depth;
     f->BindFramebuffer(BR__GL_FRAMEBUFFER, mfbo);
     if (!g->post) f->Enable(BR__GL_FRAMEBUFFER_SRGB);
     br_v4 bg = v->d.background;
@@ -6330,10 +6404,19 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     // the background is a display color: alpha 0, not tone mapped
     float bgc[4] = {bg.x, bg.y, bg.z, g->post ? 0.0f : bg.w};
     f->ClearNamedFramebufferfv(mfbo, BR__GL_COLOR, 0, bgc);
-    f->ClearNamedFramebufferfv(mfbo, BR__GL_DEPTH, 0, &zero);
-    f->DepthFunc(BR__GL_GREATER);
-    f->DepthMask(1);
-    br__draw_batches(e, &L, mb0, mb1, BR__P_MESH, 0, 1, 1, &tris, &calls);
+    if (pre) {
+        f->DepthFunc(BR__GL_EQUAL);
+        f->DepthMask(0);
+        br__draw_batches(e, &L, mb0, mb1, BR__P_MESH, 0, 1, 0, &tris, &calls);
+        f->DepthFunc(BR__GL_GREATER);
+        f->DepthMask(1);
+        br__draw_batches(e, &L, mb0, mb1, BR__P_MESH, 0, 1, 2, &tris, &calls);
+    } else {
+        f->ClearNamedFramebufferfv(mfbo, BR__GL_DEPTH, 0, &zero);
+        f->DepthFunc(BR__GL_GREATER);
+        f->DepthMask(1);
+        br__draw_batches(e, &L, mb0, mb1, BR__P_MESH, 0, 1, 1, &tris, &calls);
+    }
     f->Disable(BR__GL_CULL_FACE);
     if (feat & BR_SKY) {
         unsigned ps = br__prog(e, BR__P_SKY, 0);
@@ -6380,16 +6463,8 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     f->Disable(BR__GL_CULL_FACE);
     if (g->post) {
         f->Disable(BR__GL_FRAMEBUFFER_SRGB);
-        if (g->msaa > 1) {
-            unsigned pr = br__prog(e, BR__P_RESOLVE, 0);
-            if (pr) {
-                f->ProgramUniform1i(pr, br__loc(e, pr, "u_samples"), g->msaa);
-                f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->hdr_fbo);
-                f->BindTextureUnit(5, g->ms_color);
-                br__fullscreen(e, pr);
-                calls++;
-            }
-        }
+        // multisampled: the post pass resolves after tone mapping itself,
+        // and bloom reads the samples it needs
         if (feat & BR_OUTLINE) {
             f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->mask_fbo);
             f->ClearNamedFramebufferfv(g->mask_fbo, BR__GL_COLOR, 0, zero4);
@@ -6401,8 +6476,10 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             if (pd && pu) {
                 int lf = br__loc(e, pd, "u_first"), lpx = br__loc(e, pd, "u_src_px"), upx = br__loc(e, pu, "u_src_px");
                 int32_t sw = g->rw, sh = g->rh;
+                f->ProgramUniform1i(pd, br__loc(e, pd, "u_ms"), g->msaa > 1);
+                f->BindTextureUnit(7, g->msaa > 1 ? g->ms_color : G->dummy_ms);
                 for (int32_t i = 0; i < g->nbloom; i++) {
-                    int32_t dw = sw / 2, dh = sh / 2;
+                    int32_t dw = i ? sw / 2 : sw / 4, dh = i ? sh / 2 : sh / 4;
                     f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->bloom_fbo[i]);
                     f->Viewport(0, 0, dw, dh);
                     f->BindTextureUnit(4, i ? g->bloom_tex[i - 1] : g->hdr_tex);
@@ -6416,11 +6493,11 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
                 f->Enable(BR__GL_BLEND);
                 f->BlendFunc(BR__GL_ONE, BR__GL_ONE);
                 for (int32_t i = g->nbloom - 1; i > 0; i--) {
-                    int32_t dw = g->rw >> i, dh = g->rh >> i;
+                    int32_t dw = (g->rw / 4) >> (i - 1), dh = (g->rh / 4) >> (i - 1);
                     f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->bloom_fbo[i - 1]);
                     f->Viewport(0, 0, dw, dh);
                     f->BindTextureUnit(4, g->bloom_tex[i]);
-                    f->ProgramUniform2f(pu, upx, 1.0f / (float)(g->rw >> (i + 1)), 1.0f / (float)(g->rh >> (i + 1)));
+                    f->ProgramUniform2f(pu, upx, 1.0f / (float)((g->rw / 4) >> i), 1.0f / (float)((g->rh / 4) >> i));
                     br__fullscreen(e, pu);
                     calls++;
                 }
@@ -6429,6 +6506,10 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
         }
         unsigned pp = br__prog(e, BR__P_POST, 0), pc = br__prog(e, BR__P_COPY, 0);
         b32 direct = !(feat & BR_REFINE);   // nothing to accumulate: straight to the output
+        if (pp) {
+            f->ProgramUniform1i(pp, br__loc(e, pp, "u_samples"), g->msaa);
+            f->BindTextureUnit(7, g->msaa > 1 ? g->ms_color : G->dummy_ms);
+        }
         if (pp && pc && direct) {
             f->Viewport(0, 0, g->w, g->h);
             f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->out_fbo);

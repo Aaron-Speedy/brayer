@@ -75,7 +75,7 @@ static void run(char const *name, int w, int h, int frames)
         cam = br_frame_box((br_camera){.position = {30, 20, 34}, .target = {7, 7, 7}}, (br_v3){0, 0, 0}, (br_v3){16, 16, 16}, (float)w / h);
     } else {
         scene_game(e, 2000, 256, 200);
-        vd.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_FOG;
+        vd.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_FOG | BR_PREPASS;
         vd.fog_density = 0.015f;
         vd.exposure = 1.4f;
         cam = (br_camera){.position = {0, 6, 22}, .target = {0, 0, 0}};

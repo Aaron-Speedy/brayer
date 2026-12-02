@@ -6,26 +6,45 @@ layout(location = 0) out vec4 o_color;
 layout(binding = 4) uniform sampler2D br_hdr;
 layout(binding = 5) uniform sampler2D br_bloomtex;
 layout(binding = 6) uniform sampler2D br_mask;
+layout(binding = 7) uniform sampler2DMS br_ms;
+uniform int u_samples;   // >1: read the multisampled picture, tone mapping each sample
 uniform int u_has_bloom;
 uniform int u_has_outline;
 uniform int u_direct;   // 1: straight to the sRGB output, dithered (not refining)
 
 void main()
 {
-    vec4 h = textureLod(br_hdr, v_uv, 0.0);
-    vec3 c = h.rgb;
-    if (u_has_bloom != 0) c = mix(c, textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y, u_bloom.x);
-    // alpha: how much of the pixel is lit (tone mapped) rather than a
+    vec3 bl = u_has_bloom != 0 ? textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y : vec3(0.0);
+    float bw = u_has_bloom != 0 ? u_bloom.x : 0.0;
+    // alpha: how much of the sample is lit (tone mapped) rather than a
     // display color (unlit things, lines, the background), shown as given
-    c = mix(h.rgb, br_tonemap(c), clamp(h.a, 0.0, 1.0));
+    vec3 c;
+    if (u_samples > 1) {
+        // the resolve after tone mapping: edges between bright and dark
+        // average as they will be seen, not as light
+        ivec2 t = ivec2(v_uv * vec2(textureSize(br_ms)));
+        c = vec3(0.0);
+        for (int i = 0; i < u_samples; i++) {
+            vec4 h = texelFetch(br_ms, t, i);
+            c += mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));
+        }
+        c /= float(u_samples);
+    } else {
+        vec4 h = textureLod(br_hdr, v_uv, 0.0);
+        c = mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));
+    }
     if (u_has_outline != 0) {
         vec2 px = u_viewport.zw;
         float m0 = textureLod(br_mask, v_uv, 0.0).r;
         float w = u_outline_p.x;
-        // the strongest group near this pixel that differs from it
+        // the strongest group near this pixel that differs from it; four
+        // taps first decide whether there can be any (most pixels: none)
         float best = 0.0, cov = 0.0;
         const int N = 12;
-        for (int i = 0; i < N; i++) {
+        float any4 = abs(textureLod(br_mask, v_uv + vec2(w, 0.0) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, 0.0) * px, 0.0).r - m0)
+                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)
+                   + abs(textureLod(br_mask, v_uv + vec2(w, w) * 0.7 * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, w) * 0.7 * px, 0.0).r - m0);
+        for (int i = 0; i < N && any4 > 0.0; i++) {
             float a = float(i) * 6.2831853 / float(N);
             vec2 o = vec2(cos(a), sin(a)) * w * px;
             float m = textureLod(br_mask, v_uv + o, 0.0).r;

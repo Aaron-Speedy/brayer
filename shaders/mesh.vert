@@ -7,6 +7,10 @@ layout(location = 3) in vec2 a_uv;
 layout(location = 4) in vec4 a_col;
 layout(location = 5) in uint a_slot;
 
+// identical depth from every program that draws these vertices (the
+// prepass and the main pass test depth for equality)
+invariant gl_Position;
+
 out vec3 v_world;
 out vec3 v_nrm;
 out vec4 v_tan;
