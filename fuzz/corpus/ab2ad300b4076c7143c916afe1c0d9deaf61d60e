@@ -1,1 +1,0 @@
-{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"type": "SCALAR"}, {"bufferView": 3, "componentType": 5106, "count": 2, "type": "VEC4"}], "animations": [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}], "sampleRs": [{"iÿÿÿnput": 2, "output": 3, "interpolation": "LINEAR"}]}]}

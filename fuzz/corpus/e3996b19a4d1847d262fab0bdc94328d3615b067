@@ -1,0 +1,1 @@
+{"asset": {"verlion": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "children": [1]}, {"matrÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿnentType": 5126, "count": 2, "type": "VEC4"}], "animations": [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}], "samplers": [{"input": 2, "output": ,"cÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿLINEAR"}]}]}

@@ -1,0 +1,1 @@
+{"asset": {"version": "2."}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 5, "children": [1]}, {"matrix": [1, 0, 0, 0, 0, 2, 0, 0, 011e81181, 0, 1, 0, 3, 4, 5, 1], "mesh": 0}], "meshes": [{"primitives": [{"utes": {"POSITION": 0}, "indiu÷put": 3, "interpolation": "LINEAR"}]}]}

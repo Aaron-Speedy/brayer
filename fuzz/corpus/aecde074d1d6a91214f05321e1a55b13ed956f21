@@ -1,0 +1,1 @@
+{"asset": {}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "children": [1]}, {"mat$ix": [1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1], "tType": 5126, "counpe": "VEC4"}], "animations": [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}], "samplers": [{"inputtion": "LINEAR"}]}]}

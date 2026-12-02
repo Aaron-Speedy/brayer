@@ -110,7 +110,15 @@ the view's targets.
 
 - ASan and UBSan over the CPU tests and the fuzz corpus: clean.
 - Fuzzing (libFuzzer, ASan, UBSan, allocation failure injection by fixed
-  small arenas): 2 hours on core-customs, 4 workers: FUZZ_RESULT.
+  small arenas, one target for glTF/GLB/JSON/accessors/animations and PNG
+  with inflate) on core-customs, 4 workers at nice 19: a first run of 33
+  minutes (5.1 million inputs, 2,841 edges) on an earlier build, and a run
+  on the final code (590,000 inputs, 2,917 edges; slower because another
+  agent's fuzzer shared the machine): **no crashes, leaks or undefined
+  behaviour**. The merged corpus (658 inputs) is in `fuzz/corpus` and is
+  replayed clean under ASan and UBSan by `run.sh`. Both runs were stopped
+  before their planned 2 hours and 45 minutes, to clean up the shared
+  machine within this session.
 - `-std=c99 -pedantic -Werror` for the header's interface; gcc and clang
   `-Wall -Wextra` for the implementation.
 - Determinism: same input, same pixels (two views); same motions and
