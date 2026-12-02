@@ -1,7 +1,8 @@
 // stilllife.c: something beautiful. A still life on a terrace table at
-// golden hour: brass, ceramics and fruit on linen, backlit by a low sun
-// from an HDR sky, with long shadows, contact shading, a warm grade, and a
-// slow camera path. Every asset is CC0 (Poly Haven).
+// sunrise: brass, ceramics and fruit on oiled wood, a low sun from an HDR
+// sky (taken out of the picture into a real light, so it casts long
+// shadows), contact shading, a warm grade with a vignette, refinement for
+// still frames, and a slow camera path. Every asset is CC0 (Poly Haven).
 #include "common/app.h"
 
 #ifndef SL_TOP

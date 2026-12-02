@@ -24,7 +24,7 @@ MODELS = [  # glTF, 1k textures
     # still life
     'brass_vase_03', 'ceramic_vase_02', 'antique_ceramic_vase_01', 'wooden_bowl_01', 'food_apple_01',
     'lemon', 'food_pomegranate_01', 'food_pears_asian_01', 'brass_candleholders', 'book_encyclopedia_set_01',
-    'WoodenTable_02', 'dining_table', 'round_wooden_table_01',
+    'round_wooden_table_01',
     # showroom
     'bronze_ray_statue', 'vintage_microscope', 'Camera_01', 'brass_goblets',
     # night alley
@@ -35,7 +35,7 @@ MODELS = [  # glTF, 1k textures
     'drill_press_01',
 ]
 TEXTURES = [   # 1k: color, normals (OpenGL), and occlusion-roughness-metal
-    'large_sandstone_blocks_01', 'clay_plaster', 'rough_linen', 'concrete_tiles', 'cobblestone_floor_08',
+    'large_sandstone_blocks_01', 'clay_plaster', 'cobblestone_floor_08',
 ]
 STB = [
     ('stb_image.h', 'https://raw.githubusercontent.com/nothings/stb/master/stb_image.h'),

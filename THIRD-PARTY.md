@@ -82,8 +82,6 @@ Models (glTF, 1k textures):
 - `food_pears_asian_01`: https://polyhaven.com/a/food_pears_asian_01
 - `brass_candleholders`: https://polyhaven.com/a/brass_candleholders
 - `book_encyclopedia_set_01`: https://polyhaven.com/a/book_encyclopedia_set_01
-- `WoodenTable_02`: https://polyhaven.com/a/WoodenTable_02
-- `dining_table`: https://polyhaven.com/a/dining_table
 - `round_wooden_table_01`: https://polyhaven.com/a/round_wooden_table_01
 - `bronze_ray_statue`: https://polyhaven.com/a/bronze_ray_statue
 - `vintage_microscope`: https://polyhaven.com/a/vintage_microscope
@@ -104,8 +102,6 @@ Textures (1k: color, normals, occlusion-roughness-metal):
 
 - `large_sandstone_blocks_01`: https://polyhaven.com/a/large_sandstone_blocks_01
 - `clay_plaster`: https://polyhaven.com/a/clay_plaster
-- `rough_linen`: https://polyhaven.com/a/rough_linen
-- `concrete_tiles`: https://polyhaven.com/a/concrete_tiles
 - `cobblestone_floor_08`: https://polyhaven.com/a/cobblestone_floor_08
 
 **stb_image.h and stb_truetype.h** by Sean Barrett
