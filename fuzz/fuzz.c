@@ -45,6 +45,8 @@ int LLVMFuzzerTestOneInput(uint8_t const *data, size_t size)
     br_update(e, 1.5);
     br_hit hit;
     br_raycast(e, (br_v3){0, 0, 10}, (br_v3){0, 0, -1}, 0, &hit);
+    br_gltf_drop(e, &g);
+    br_update(e, 2.5);
     return 0;
 }
 

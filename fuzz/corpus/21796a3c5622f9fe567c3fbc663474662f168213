@@ -1,1 +1,0 @@
-{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"type": "SCALVEC4"}], "animations": [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}], "seRs": [{"ÿÿnput": 2, "oation": "LINEAR"}]}]}

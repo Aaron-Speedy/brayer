@@ -53,7 +53,7 @@ static void run(char const *name, int w, int h, int frames)
     double t0 = br_hostclock(0);
     br_engine *e = br_new(&a, &(br_desc){.max_nodes = 120000, .max_meshes = 256, .max_materials = 512, .max_textures = 300, .max_lights = 300,
                                          .max_motions = 8192, .vertex_bytes = (int64_t)(getenv("BR_VBYTES") ? atoi(getenv("BR_VBYTES")) : 64) << 20, .index_bytes = (int64_t)(getenv("BR_VBYTES") ? atoi(getenv("BR_VBYTES")) : 64) << 20}, &host);
-    br_set_clock(e, br_hostclock, 0);
+    br_clock_set(e, br_hostclock, 0);
     br_viewdesc vd = {.width = w, .height = h};
     br_camera cam = {0};
     sc_line_t L;
@@ -68,7 +68,7 @@ static void run(char const *name, int w, int h, int frames)
     } else if (!strcmp(name, "cad")) {
         br_node sel = {0};
         scene_cad(e, 100000, &sel);
-        br_node_flags(e, sel, BR_OUTLINE2);
+        br_node_set_flags(e, sel, BR_OUTLINE2);
         vd.features = BR_SHADOWS | BR_AO | BR_OUTLINE | BR_SKY | BR_REFINE;
         vd.min_pixels = getenv("BR_MINPX") ? (float)atof(getenv("BR_MINPX")) : 2;
         br_update(e, 0);
@@ -83,7 +83,7 @@ static void run(char const *name, int w, int h, int frames)
     if (getenv("BR_FEATURES")) vd.features = (uint32_t)strtoul(getenv("BR_FEATURES"), 0, 0);
     if (getenv("BR_MSAA")) vd.msaa = atoi(getenv("BR_MSAA"));
     br_view v = br_view_make(e, &vd);
-    br_view_camera(e, v, &cam, 0);
+    br_view_set_camera(e, v, &cam, 0);
     br_update(e, 0);
     br_draw(e, v);
     glfinish();
@@ -99,7 +99,7 @@ static void run(char const *name, int w, int h, int frames)
         if (line && i % 150 == 0) scene_line_move(e, &L, t, i / 150);   // a new PLC report every 2.5 s
         if (!line && !strcmp(name, "cad")) {   // the CAD view orbits
             br_camera c = br_orbit(cam, (float)i * 0.004f, 0, 1);
-            br_view_camera(e, v, &c, 0);
+            br_view_set_camera(e, v, &c, 0);
         }
         double w0 = br_hostclock(0);
         br_update(e, t);
@@ -141,7 +141,7 @@ static void run(char const *name, int w, int h, int frames)
            su.mean, su.p95, sd.mean, sd.p95, sg.mean, sg.p95, sw.mean, sw.p95, sw.max);
     printf("  cpu draw (mean): cull %.2f shadow lists %.2f submit %.2f of %.2f ms\n", pc / frames, ps / frames, pu / frames, sd.mean);
     printf("  gpu passes (last): shadow %.2f prepass %.2f ao %.2f opaque %.2f blend %.2f post %.2f ms; cascades drawn %d\n",
-           last.gpu_ms[0], last.gpu_ms[1], last.gpu_ms[2], last.gpu_ms[3], last.gpu_ms[4], last.gpu_ms[5], last.shadow_cascades_drawn);
+           last.gpu_ms[0], last.gpu_ms[1], last.gpu_ms[2], last.gpu_ms[3], last.gpu_ms[4], last.gpu_ms[5], last.shadow_maps_drawn);
     printf("  idle: %.3f us per update+draw, %d frames drawn in %d (after %d settling frames); wake %s\n", idle_us, drew, idle_n,
            settle, br_wake(e) > 1e300 ? "never" : "soon");
     printf("  memory: rss %.1f MiB, gpu %.1f MiB\n", rss_kb() / 1024.0, (double)last.gpu_bytes / (1 << 20));
@@ -161,10 +161,10 @@ static void hmi_loop(int w, int h)
     host.glproc = br_hostgl();
     host.diag = diag;
     br_engine *e = br_new(&a, 0, &host);
-    br_set_clock(e, br_hostclock, 0);
+    br_clock_set(e, br_hostclock, 0);
     sc_line_t L = scene_line(e);
     br_view v = br_view_make(e, &(br_viewdesc){.width = w, .height = h, .features = BR_SHADOWS | BR_GRID});
-    br_view_camera(e, v, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
     struct timespec c0, c1;
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &c0);
     double t0 = br_hostclock(0), gpu = 0, next_report = 2;

@@ -1,31 +1,65 @@
 #!/bin/sh
-# The one test runner: the CPU tests under ASan and UBSan, the GPU image
-# tests (headless; skipped without GL 4.5), the strict C99 and -Wall
-# build of the header alone, and the fuzz corpus replayed.
-#   ./run.sh          everything
-#   ./run.sh quick    avcc builds, no sanitizers (seconds)
+# The one test runner. Every build's exit status is checked (set -e, no
+# pipes), and a warning fails the build (-Werror).
+#
+#   ./run.sh          release check: the header alone and the
+#                     implementation, pedantic C99, under gcc and clang;
+#                     the CPU tests under ASan and UBSan with both; the
+#                     GPU image tests (UBSan; skipped without headless GL
+#                     4.5); the fuzz corpus replayed under ASan and UBSan;
+#                     the tests built with avcc too
+#   ./run.sh quick    the fast loop: avcc builds of the tests, run
 set -e
 cd "$(dirname "$0")"
 mkdir -p .work
-CFLAGS="-std=c99 -D_POSIX_C_SOURCE=200809L"
+STD="-std=c99 -D_POSIX_C_SOURCE=200809L"
+WARN="-pedantic -Wall -Wextra -Werror"
+# code using the descriptors leaves fields out on purpose (zero is the
+# default): clang -Wextra would warn about vectors given 3 of 4 values
+USE="$WARN -Wno-missing-field-initializers"
 LIBS="-lm -lpthread -ldl"
-if [ "$1" = quick ] && command -v avcc >/dev/null; then
-    avcc $CFLAGS -O1 -o .work/t_core tests/core.c $LIBS
-    avcc $CFLAGS -O1 -o .work/t_render tests/render.c $LIBS
-else
-    # the header compiles cleanly as C99 and C++ in both halves
-    printf '#include "../brayer.h"\nint main(void){return 0;}\n' > .work/hdr.c
-    gcc -std=c99 -pedantic -Wall -Wextra -Werror -c -o .work/hdr.o .work/hdr.c
-    gcc $CFLAGS -Wall -Wextra -Wno-unused-function -Werror -DBRAYER_IMPLEMENTATION -DBRAYER_HOSTED -x c -c -o .work/impl.o brayer.h
-    clang $CFLAGS -Wall -Wextra -Wno-unused-function -DBRAYER_IMPLEMENTATION -DBRAYER_HOSTED -x c -c -o .work/impl2.o brayer.h
-    SAN="-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-    gcc $CFLAGS $SAN -o .work/t_core tests/core.c $LIBS
-    gcc $CFLAGS -g -O1 -fsanitize=undefined -fno-sanitize-recover=undefined -o .work/t_render tests/render.c $LIBS
-    gcc $CFLAGS $SAN -DSTANDALONE -o .work/t_fuzz fuzz/fuzz.c $LIBS
+SAN="-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+
+if [ "$1" = quick ]; then
+    avcc $STD -O1 -o .work/t_core tests/core.c $LIBS
+    avcc $STD -O1 -o .work/t_render tests/render.c $LIBS
+    .work/t_core
+    .work/t_render
+    echo "quick tests passed"
+    exit 0
 fi
-.work/t_core
+
+echo "== builds: interface and implementation, pedantic C99, warnings are errors"
+printf '#include "../brayer.h"\nint main(void) { return BRAYER_VERSION_NUMBER == 0; }\n' > .work/hdr.c
+for cc in gcc clang; do
+    $cc -std=c99 $WARN -c -o .work/hdr_$cc.o .work/hdr.c
+    $cc $STD $WARN -DBRAYER_IMPLEMENTATION -x c -c -o .work/core_$cc.o brayer.h
+    $cc $STD $WARN -DBRAYER_IMPLEMENTATION -DBRAYER_HOSTED -x c -c -o .work/hosted_$cc.o brayer.h
+    $cc $STD $USE -O2 -o .work/bench_$cc bench/bench.c $LIBS
+    echo "   $cc: clean"
+done
+
+echo "== CPU tests, ASan and UBSan"
+for cc in gcc clang; do
+    $cc $STD $USE $SAN -o .work/t_core_$cc tests/core.c $LIBS
+    .work/t_core_$cc
+done
+
+echo "== GPU image tests"
+gcc $STD $USE -g -O1 -fsanitize=undefined -fno-sanitize-recover=undefined -o .work/t_render tests/render.c $LIBS
 .work/t_render
-if [ -x .work/t_fuzz ] && [ "$1" != quick ]; then
-    .work/t_fuzz fuzz/corpus/* && echo "fuzz corpus: $(ls fuzz/corpus | wc -l) inputs replayed clean"
+
+echo "== fuzz corpus, ASan and UBSan"
+clang $STD $USE $SAN -DSTANDALONE -o .work/t_fuzz fuzz/fuzz.c $LIBS
+.work/t_fuzz fuzz/corpus/*
+echo "   $(ls fuzz/corpus | wc -l) inputs replayed clean"
+
+if command -v avcc >/dev/null; then
+    echo "== avcc builds"
+    avcc $STD -O1 -o .work/t_core_avcc tests/core.c $LIBS
+    avcc $STD -O1 -o .work/t_render_avcc tests/render.c $LIBS
+    .work/t_core_avcc
+    .work/t_render_avcc > /dev/null
+    echo "   avcc: tests passed"
 fi
 echo "all tests passed"

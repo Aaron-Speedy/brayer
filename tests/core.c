@@ -147,7 +147,7 @@ static void test_tree(void)
     // dropping the parent drops the child; stale handles are refused
     br_node_drop(e, p);
     int before = ndiag;
-    br_node_flags(e, c, BR_HIDDEN);
+    br_node_set_flags(e, c, BR_HIDDEN);
     CHECK(ndiag == before + 1, "stale child handle reported");
     br_node again = br_node_make(e, 0);
     CHECK(again.id != c.id && again.id != p.id, "reused slot gets a new handle");
@@ -162,20 +162,20 @@ static void test_pick(void)
     br_node n1 = br_node_make(e, &(br_nodedesc){.mesh = s, .position = {0, 0, -5}, .user = 7});
     br_node_make(e, &(br_nodedesc){.mesh = s, .position = {0, 0, -10}, .user = 8});
     br_view v = br_view_make(e, &(br_viewdesc){.width = 200, .height = 100});
-    br_view_camera(e, v, &(br_camera){.position = {0, 0, 0}, .target = {0, 0, -1}}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 0}, .target = {0, 0, -1}}, 0);
     br_update(e, 0);
     br_hit h;
     CHECK(br_pick(e, v, 100, 50, &h) && h.user == 7, "pick the nearer sphere");
     CHECK(near(h.distance, 4) < 0.01f && near(h.normal.z, 1) < 0.02f, "hit distance %f normal z %f", h.distance, h.normal.z);
     CHECK(!br_pick(e, v, 5, 5, &h), "miss in the corner");
-    br_node_flags(e, n1, BR_NO_PICK);
+    br_node_set_flags(e, n1, BR_NO_PICK);
     br_update(e, 0);
     CHECK(br_pick(e, v, 100, 50, &h) && h.user == 8, "no-pick nodes are passed through");
     br_v3 sp = br_project(e, v, (br_v3){0, 0, -5});
     CHECK(near(sp.x, 100) < 0.01f && near(sp.y, 50) < 0.01f && near(sp.z, 5) < 1e-4f, "projection to pixels");
     // a scaled, turned instance
     br_node_place(e, n1, (br_v3){3, 0, -5}, br_axis_angle((br_v3){0, 1, 0}, 0.7f), (br_v3){2, 0.5f, 1});
-    br_node_flags(e, n1, 0);
+    br_node_set_flags(e, n1, 0);
     br_update(e, 0);
     CHECK(br_raycast(e, (br_v3){3, 5, -5}, (br_v3){0, -1, 0}, 0, &h) && near(h.distance, 4.5f) < 0.01f,
           "ray down onto a squashed sphere: %f", h.distance);
@@ -226,6 +226,46 @@ static void test_limits(void)
     }
 }
 
+// Long-running apps make and drop things for as long as they run: the
+// engine's arena must not grow once the churn is steady.
+static void test_churn(void)
+{
+    br_arena a = br_newarena(1 << 20);
+    br_engine *e = mk(&a, 0);
+    br_str glb = br_readfile(&a, "fuzz/seeds/glb.bin");
+    CHECK(glb.data != 0, "seed glb.bin present");
+    glb.data++;
+    glb.len--;
+    ptrdiff_t at_10 = 0;
+    for (int round = 0; round < 60; round++) {
+        br_mesh m = br_sphere(e, 1, 24);
+        br_shader sh = br_shader_make(e, BR_S("void br_surface(inout br_surf s) { s.roughness = 0.3; }"), BR_S(""));
+        br_mat mt = br_mat_make(e, &(br_matdesc){.shader = sh});
+        br_node n = br_node_make(e, &(br_nodedesc){.mesh = m, .mat = mt});
+        br_update(e, round * 0.1);
+        br_hit h;
+        br_raycast(e, (br_v3){0, 0, 5}, (br_v3){0, 0, -1}, 0, &h);   // builds the BVH
+        br_arena s = br_newarena(1 << 16);
+        br_gltf g;
+        br_gltf_load(e, &s, glb, 0, &g);
+        br_anim_play(e, g.anims[0], round * 0.1, 1, 1);
+        br_update(e, round * 0.1 + 0.05);
+        br_gltf_drop(e, &g);
+        br_freechain(&s);
+        br_node_drop(e, n);
+        br_mat_drop(e, mt);
+        br_shader_drop(e, sh);
+        br_mesh_drop(e, m);
+        // arena use: all blocks the growable arena holds
+        ptrdiff_t used = 0;
+        for (void *c = a.chain; c; c = *(void **)c) used += ((ptrdiff_t *)c)[1];
+        used -= a.end - a.beg;
+        if (round == 10) at_10 = used;
+        if (round == 59) CHECK(used <= at_10, "arena grew under steady churn: %td after 10 rounds, %td after 60", at_10, used);
+    }
+    br_freechain(&a);
+}
+
 // Workers give the same result as none: motions and culling.
 typedef struct { int dummy; } nothing;
 static void test_workers(void)
@@ -265,6 +305,7 @@ int main(void)
     test_tree();
     test_pick();
     test_limits();
+    test_churn();
     test_workers();
     printf("core: %d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -19,7 +19,7 @@ static int fails, checks, update;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static int ndiag;
 static void diag(void *c, br_diag const *d) { (void)c; ndiag++; printf("  diag %d: %.*s\n", d->code, (int)d->msg.len, d->msg.data); }
-static void *(*glproc)(void *, char const *);
+static br_glproc glproc;
 
 #define W 512
 #define H 320
@@ -88,7 +88,7 @@ static void test_spheres(void)
     scene_spheres(e, 0xc8402a);
     br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.6f, -0.7f}, .intensity = 3});
     br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SKY | BR_HDR});
-    br_view_camera(e, v, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
     shoot(e, v, 0, px);
     golden("spheres", px, 1.5, 0.005);
     // idle: nothing changed, nothing drawn
@@ -111,14 +111,14 @@ static void test_features(void)
     br_light_make(e, &(br_lightdesc){.kind = BR_POINT, .position = {0, 1.5f, 1.5f}, .color = {1, 0.5f, 0.2f}, .intensity = 4});
     br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H,
         .features = BR_SHADOWS | BR_AO | BR_SKY | BR_OUTLINE | BR_BLOOM | BR_FOG, .fog_density = 0.02f});
-    br_view_camera(e, v, &(br_camera){.position = {3, 2.2f, 4.5f}, .target = {0, 0.4f, 0}}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {3, 2.2f, 4.5f}, .target = {0, 0.4f, 0}}, 0);
     br_move(e, box, BR_ROT, &(br_motion){.kind = BR_RATE, .rate = {0, 1.5707963f, 0}});
     shoot(e, v, 0.5, px);
     golden("features", px, 1.5, 0.01);
     // same input, same pixels
     br_view v2 = br_view_make(e, &(br_viewdesc){.width = W, .height = H,
         .features = BR_SHADOWS | BR_AO | BR_SKY | BR_OUTLINE | BR_BLOOM | BR_FOG, .fog_density = 0.02f});
-    br_view_camera(e, v2, &(br_camera){.position = {3, 2.2f, 4.5f}, .target = {0, 0.4f, 0}}, 0);
+    br_view_set_camera(e, v2, &(br_camera){.position = {3, 2.2f, 4.5f}, .target = {0, 0.4f, 0}}, 0);
     br_draw(e, v2);
     br_view_read(e, v2, px2);
     CHECK(!memcmp(px, px2, sizeof px), "two views of the same scene differ");
@@ -148,18 +148,18 @@ static void test_display_colors(void)
 {
     br_arena a = br_newarena(1 << 24);
     br_engine *e = mk(&a);
-    br_matdesc d = br_matdefaults();
+    br_matdesc d = br_mat_defaults();
     d.flags = BR_MAT_UNLIT;
     uint32_t cols[4] = {0xffc857, 0x2f6fb0, 0xffffff, 0x101820};
     for (int i = 0; i < 4; i++) {
         d.color = br_rgb(cols[i]);
-        br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 1, 1), .mat = br_material(e, &d), .position = {(float)i * 1.2f - 1.8f, 0, 0},
+        br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 1, 1), .mat = br_mat_make(e, &d), .position = {(float)i * 1.2f - 1.8f, 0, 0},
                                         .rotation = br_axis_angle((br_v3){1, 0, 0}, 1.5707963f)});
     }
     for (int path = 0; path < 2; path++) {
         br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = path ? BR_HDR | BR_BLOOM : 0,
                                                   .background = br_rgb(0x203040)});
-        br_view_camera(e, v, &(br_camera){.position = {0, 0, 5}, .ortho = 3}, 0);
+        br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 5}, .ortho = 3}, 0);
         shoot(e, v, 0, px);
         int worst = 0;
         for (int i = 0; i < 4; i++) {
@@ -200,14 +200,14 @@ static void test_extensions(void)
     gl_bindbufferbase = (void (*)(unsigned, unsigned, unsigned))glproc(0, "glBindBufferBase");
     br_shader sh = br_shader_make(e, BR_S("void br_surface(inout br_surf s) { s.unlit = true; s.color = br_params[0]; }"),
                                   BR_S("void br_vertex(inout br_vert v) { v.world.y += br_params[1].x; }"));
-    br_matdesc d = br_matdefaults();
+    br_matdesc d = br_mat_defaults();
     d.shader = sh;
     d.params[0] = br_rgb(0x3399cc);
     d.params[1] = (br_v4){1.0f, 0, 0, 0};   // lifted 1 m by the vertex code
-    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 1, 1), .mat = br_material(e, &d),
+    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 1, 1), .mat = br_mat_make(e, &d),
                                     .rotation = br_axis_angle((br_v3){1, 0, 0}, 1.5707963f)});
     br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR | BR_BLOOM});
-    br_view_camera(e, v, &(br_camera){.position = {0, 0, 5}, .ortho = 4}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 5}, .ortho = 4}, 0);
     for (int k = 0; k < BR_NHOOKS; k++) br_view_hook(e, v, k, the_hook, 0);
     shoot(e, v, 0, px);
     br_v3 sp = br_project(e, v, (br_v3){0, 1, 0});
@@ -224,14 +224,14 @@ static void test_spot_shadow(void)
 {
     br_arena a = br_newarena(1 << 24);
     br_engine *e = mk(&a);
-    br_env(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {0.02f, 0.02f, 0.02f}});
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {0.02f, 0.02f, 0.02f}});
     br_mat grey = sc_mat(e, 0xb0b0b0, 0, 0.8f);
     br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 12, 12), .mat = grey});
     br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}), .mat = grey, .position = {0, 1.0f, 0}});
     br_light l = br_light_make(e, &(br_lightdesc){.kind = BR_SPOT, .position = {0, 4, 0}, .direction = {0, -1, 0}, .intensity = 40,
                                                    .range = 10, .outer = 0.7f, .inner = 0.5f, .shadows = 1});
     br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS});
-    br_view_camera(e, v, &(br_camera){.position = {0, 9, 0.01f}, .target = {0, 0, 0}, .fov = 0.9f}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 9, 0.01f}, .target = {0, 0, 0}, .fov = 0.9f}, 0);
     shoot(e, v, 0, px);
     br_v3 c = br_project(e, v, (br_v3){0, 0, 0.62f}), lit = br_project(e, v, (br_v3){1.6f, 0, 0});
     // under the box, by the side of its top face: shadowed floor
@@ -263,6 +263,37 @@ static void test_spot_shadow(void)
     br_freechain(&a);
 }
 
+// An environment picture (equirectangular, linear): copied when set, so
+// the caller may reuse its memory at once; it is the background and it
+// lights the scene.
+static void test_env_image(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    static float img[64 * 32 * 3];
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 64; x++) {
+            float *p = img + (y * 64 + x) * 3;
+            p[0] = y < 16 ? 0.1f : 0.6f;   // top (sky) blue, bottom (ground) brown
+            p[1] = y < 16 ? 0.3f : 0.4f;
+            p[2] = y < 16 ? 0.9f : 0.2f;
+        }
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_IMAGE, .pixels = img, .width = 64, .height = 32});
+    for (int k = 0; k < 64 * 32 * 3; k++) img[k] = 100;   // the caller reuses its memory
+    br_node_make(e, &(br_nodedesc){.mesh = br_sphere(e, 1, 48), .mat = sc_mat(e, 0xffffff, 0, 0.9f)});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SKY | BR_HDR, .tonemap = BR_TONE_LINEAR});
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 4}}, 0);
+    shoot(e, v, 0, px);
+    uint8_t const *sky = px + (10 * W + 10) * 4, *gnd = px + ((H - 10) * W + 10) * 4;
+    br_v3 top = br_project(e, v, (br_v3){0, 0.9f, 0.3f}), bot = br_project(e, v, (br_v3){0, -0.9f, 0.3f});
+    uint8_t const *st = px + ((int)top.y * W + (int)top.x) * 4, *sb = px + ((int)bot.y * W + (int)bot.x) * 4;
+    printf("  image environment: sky %d %d %d, ground %d %d %d; sphere top %d %d %d, bottom %d %d %d\n", sky[0], sky[1], sky[2],
+           gnd[0], gnd[1], gnd[2], st[0], st[1], st[2], sb[0], sb[1], sb[2]);
+    CHECK(sky[2] > sky[0] + 60 && gnd[0] > gnd[2] + 60, "the picture is the background");
+    CHECK(st[2] > st[0] && sb[0] > sb[2], "the picture lights the sphere (blue from above, brown from below)");
+    br_freechain(&a);
+}
+
 static void test_scenes(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -270,33 +301,33 @@ static void test_scenes(void)
     sc_line_t L = scene_line(e);
     scene_line_move(e, &L, 0, 0);
     br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_GRID});
-    br_view_camera(e, v, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
     shoot(e, v, 1.7, px);
     golden("line", px, 1.5, 0.01);
     // shadows updated in dirty rectangles as the hoists move, frame after
     // frame, equal shadows drawn whole by a new view at the same moment
     for (int i = 0; i < 40; i++) shoot(e, v, 1.7 + i * 0.05, px);
     br_view v2 = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_GRID});
-    br_view_camera(e, v2, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
+    br_view_set_camera(e, v2, &(br_camera){.position = {-14, 13, 18}, .target = {-4, 1, 0}, .fov = 0.8f}, 0);
     br_draw(e, v2);
     br_view_read(e, v2, px2);
     int bad = 0;
     for (int i = 0; i < W * H * 4; i++) bad += abs(px[i] - px2[i]) > 2;
     CHECK(bad == 0, "partial shadow updates differ from a full redraw in %d values", bad);
-    CHECK(br_view_stats(e, v).shadow_cascades_drawn >= 1, "moving casters redraw a cascade");
+    CHECK(br_view_stats(e, v).shadow_maps_drawn >= 1, "moving casters redraw a cascade");
     br_freechain(&a);
 
     a = br_newarena(1 << 24);
     e = mk(&a);
     br_node sel = {0};
     scene_cad(e, 3000, &sel);
-    br_node_flags(e, sel, BR_OUTLINE2);
+    br_node_set_flags(e, sel, BR_OUTLINE2);
     v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_AO | BR_OUTLINE | BR_SKY});
     br_v3 lo, hi;
     br_update(e, 0);
     br_node_bounds(e, (br_node){0}, &lo, &hi);
     br_camera c = br_frame_box((br_camera){.position = {9, 7, 12}, .target = {3, 2, 3}}, (br_v3){0, 0, 0}, (br_v3){8, 8, 8}, (float)W / H);
-    br_view_camera(e, v, &c, 0);
+    br_view_set_camera(e, v, &c, 0);
     shoot(e, v, 0, px);
     golden("cad", px, 1.5, 0.01);
     br_freechain(&a);
@@ -306,7 +337,7 @@ static void test_scenes(void)
     scene_game(e, 300, 64, 24);
     v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_FOG,
                                        .fog_density = 0.015f, .exposure = 1.4f});
-    br_view_camera(e, v, &(br_camera){.position = {0, 6, 22}, .target = {0, 0, 0}}, 0);
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 6, 22}, .target = {0, 0, 0}}, 0);
     shoot(e, v, 2.0, px);
     golden("game", px, 1.5, 0.01);
     br_freechain(&a);
@@ -397,7 +428,7 @@ static void test_reference(void)
     uint32_t col = 0xc8402a;
     scene_spheres(e, col);
     br_view vh = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR, .tonemap = BR_TONE_LINEAR, .msaa = 1});
-    br_view_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+    br_view_set_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
     shoot(e, vh, 0, px);
     br__view *v = br__viewp(e, vh);
     br__cammats cm = br__cammat(v, W, H, 0, 0);
@@ -450,13 +481,13 @@ static void test_reference(void)
     br_freechain(&a);
     a = br_newarena(1 << 24);
     e = mk(&a);
-    br_env(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {1, 1, 1}});
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_COLOR, .zenith = {1, 1, 1}});
     br_mesh sph = br_sphere(e, 0.42f, 64);
     for (int r = 0; r < 7; r++)
         br_node_make(e, &(br_nodedesc){.mesh = sph, .mat = sc_mat(e, 0xffffff, 1, r ? (float)r / 6.0f : 0.01f), .position = {(float)r - 3, 0, 0}});
     vh = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR, .tonemap = BR_TONE_LINEAR, .msaa = 1,
                                         .background = {0.5f, 0, 0, 1}});
-    br_view_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+    br_view_set_camera(e, vh, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
     shoot(e, vh, 0, px);
     int fw = 0;
     for (int r = 0; r < 7; r++) {
@@ -498,6 +529,7 @@ int main(int argc, char **argv)
     test_scenes();
     test_extensions();
     test_spot_shadow();
+    test_env_image();
     test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);

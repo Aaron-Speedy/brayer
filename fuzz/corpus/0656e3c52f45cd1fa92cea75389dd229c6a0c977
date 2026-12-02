@@ -1,1 +1,0 @@
-{"asset": {"version": "2.0"}, "scene": 0, "scehes": [{"nodes": [0]}], "nodes": [{"mesh": 5, "children": [1]},0{"ren": [1]},0{"matrRou": 2, "type": "VEC4"}1], "animations": [{"channls": [{"sa": 3, "interpolation": "LINEAR"}]}]}

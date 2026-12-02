@@ -1,4 +1,5 @@
 // brayer.h: a 3D renderer for plant HMIs, CAD viewers and games, in C99
+// License: the Unlicense (public domain); see LICENSE.
 //
 // Brayer draws scenes of meshes, materials and lights with physically
 // based shading, shadows, image lighting and post effects, through OpenGL
@@ -29,7 +30,7 @@
 //     br_host    h = {0};
 //     h.glproc = br_hostgl();             // or the host's own loader
 //     br_engine *e = br_new(&a, 0, &h);
-//     br_mat  grey = br_material(e, &(br_matdesc){
+//     br_mat  grey = br_mat_make(e, &(br_matdesc){
 //                        .color = br_rgb(0x8899aa), .roughness = 0.6f});
 //     br_node box = br_node_make(e, &(br_nodedesc){
 //                        .mesh = br_box(e, (br_v3){1, 1, 1}), .mat = grey,
@@ -40,7 +41,7 @@
 //         .direction = {-0.4f, -1, -0.3f}, .intensity = 3, .shadows = 1});
 //     br_view v = br_view_make(e, &(br_viewdesc){
 //         .width = 800, .height = 600, .features = BR_SHADOWS | BR_AO});
-//     br_view_camera(e, v, &(br_camera){.position = {3, 2, 4}}, 0);
+//     br_view_set_camera(e, v, &(br_camera){.position = {3, 2, 4}}, 0);
 //
 //     // The box turns a quarter turn a second, forever. Said once; the
 //     // engine animates every frame from then on.
@@ -58,7 +59,8 @@
 // to the host's diag callback and the call returns a null handle (id 0)
 // or does nothing; every function accepts null handles and ignores them.
 //
-// This is free and unencumbered software released into the public domain.
+// License: the Unlicense. This is free and unencumbered software
+// released into the public domain; see https://unlicense.org.
 //
 // ======================================================================
 // Design
@@ -143,7 +145,21 @@
 #ifndef BRAYER_H
 #define BRAYER_H
 
-#define BRAYER_VERSION "0.1.0"
+// Version and compatibility. Versions follow semantic versioning. Within
+// a major version, everything declared above the IMPLEMENTATION line keeps
+// source compatibility: no function, type, field or enum value is removed
+// or changes meaning; descriptor structs grow only by fields whose zero
+// keeps the old behaviour (so zero-initialized and designated-initializer
+// descriptors keep working); new functions and enum values may be added.
+// Not covered: binary compatibility (struct sizes; rebuild with the new
+// header), anything named br__ (the implementation), the GL state brayer
+// leaves bound, and pictures to the pixel (shading may improve within
+// the tolerances of the image tests).
+#define BRAYER_VERSION_MAJOR 1
+#define BRAYER_VERSION_MINOR 0
+#define BRAYER_VERSION_PATCH 0
+#define BRAYER_VERSION "1.0.0"
+#define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
 #include <stdint.h>
@@ -256,14 +272,21 @@ typedef struct {
     br_str  msg;    // what and where, e.g. "br_node_make: parent is stale"
 } br_diag;
 
+// An OpenGL function as a loader returns it (cast to its real type to
+// call), and a loader: eglGetProcAddress, glfwGetProcAddress, and
+// SDL_GL_GetProcAddress (SDL3; SDL2's returns void *: wrap it).
+typedef void (*br_glfn)(void);
+typedef br_glfn (*br_glproc)(void *ctx, char const *name);
+
 typedef struct br_host br_host;
 struct br_host {
     void *ctx;   // passed to every callback
     // OpenGL function lookup (eglGetProcAddress, SDL_GL_GetProcAddress),
-    // for a 4.5 core context current on the thread that calls br_new,
-    // br_draw and br_free. Null: no GPU at all; everything but drawing
+    // for a 4.5 core context. With a GPU, every brayer call is made on the
+    // thread where that context is current (meshes, textures and the
+    // environment are uploaded as they are made). Null: no GPU at all; everything but drawing
     // works (motion, picking, glTF loading), which tests and servers use.
-    void *(*glproc)(void *ctx, char const *name);
+    br_glproc glproc;
     // Every diagnostic, as it happens. Null: dropped.
     void  (*diag)(void *ctx, br_diag const *);
     // Shader source hook: called with each GLSL source brayer generates
@@ -291,7 +314,8 @@ typedef struct {
     int32_t max_shaders;     // [32] custom material shaders
     int64_t vertex_bytes;    // [64 MiB] GPU geometry: 32 bytes a vertex
     int64_t index_bytes;     // [32 MiB] 4 bytes an index
-    int32_t keep_geometry;   // [1] keep a CPU copy for picking (-1: bounds only)
+    int32_t no_pick_geometry;  // 1: keep no CPU copy of meshes; br_pick and
+                               // br_raycast then hit nothing (saves memory)
 } br_desc;
 
 typedef struct br_engine br_engine;
@@ -387,8 +411,8 @@ typedef struct {
     br_shader shader;             // custom surface/vertex code, or none
     br_v4     params[2];          // for the custom shader: br_params[0..1]
 } br_matdesc;
-br_matdesc br_matdefaults(void);  // the defaults, filled in
-br_mat     br_material(br_engine *, br_matdesc const *);
+br_matdesc br_mat_defaults(void);  // the defaults, filled in
+br_mat     br_mat_make(br_engine *, br_matdesc const *);
 void       br_mat_set(br_engine *, br_mat, br_matdesc const *);
 void       br_mat_drop(br_engine *, br_mat);
 
@@ -419,6 +443,8 @@ void       br_mat_drop(br_engine *, br_mat);
 //
 // Brayer's lighting, shadows and fog then apply. A shader may also discard.
 br_shader br_shader_make(br_engine *, br_str surface, br_str vertex);
+// Materials using it fall back to brayer's own shading.
+void      br_shader_drop(br_engine *, br_shader);
 
 // ----------------------------------------------------------------------
 // Nodes
@@ -456,10 +482,9 @@ void    br_node_drop(br_engine *, br_node);
 // Places a node now, ending any motion of position, rotation and scale.
 void    br_node_place(br_engine *, br_node, br_v3 position, br_quat rotation, br_v3 scale);
 void    br_node_set(br_engine *, br_node, br_nodedesc const *);   // all but parent
-void    br_node_flags(br_engine *, br_node, uint32_t flags);
-void    br_node_tint(br_engine *, br_node, br_v4 tint);
+void    br_node_set_flags(br_engine *, br_node, uint32_t flags);
+void    br_node_set_tint(br_engine *, br_node, br_v4 tint);
 br_m4   br_node_world(br_engine *, br_node);
-br_v3   br_node_position(br_engine *, br_node);   // local, as shown now
 // The world bounds of a node and its descendants' meshes.
 int32_t br_node_bounds(br_engine *, br_node, br_v3 *lo, br_v3 *hi);
 
@@ -523,6 +548,8 @@ int32_t br_moving(br_engine *, br_node, int32_t channel);
 void br_anim_play(br_engine *, br_anim, double start, float speed, int32_t loop);
 void br_anim_stop(br_engine *, br_anim);
 float br_anim_length(br_engine *, br_anim);
+// Stops it and gives back its keyframes.
+void  br_anim_drop(br_engine *, br_anim);
 
 // ----------------------------------------------------------------------
 // Lights and environment
@@ -564,7 +591,7 @@ typedef struct {
     int32_t      width, height;
     float        rotation;                 // about y, radians
 } br_envdesc;
-void br_env(br_engine *, br_envdesc const *);
+void br_env_set(br_engine *, br_envdesc const *);
 
 // ----------------------------------------------------------------------
 // Views
@@ -596,7 +623,7 @@ enum {
     BR_HDR     = 1 << 9,   // HDR target and separate tone mapping pass
                            // (implied by BLOOM, AO, OUTLINE, REFINE)
 };
-enum { BR_TONE_NEUTRAL, BR_TONE_ACES, BR_TONE_AGX, BR_TONE_LINEAR };
+enum { BR_TONE_NEUTRAL, BR_TONE_ACES, BR_TONE_LINEAR };
 typedef struct {
     int32_t  width, height;   // pixels
     int32_t  msaa;            // samples: 1, 2, 4, 8 (0: 4)
@@ -634,8 +661,8 @@ br_view  br_view_make(br_engine *, br_viewdesc const *);
 void     br_view_set(br_engine *, br_view, br_viewdesc const *);
 void     br_view_drop(br_engine *, br_view);
 // Sets the camera; over glide seconds (eased), or at once with 0.
-void     br_view_camera(br_engine *, br_view, br_camera const *, float glide);
-br_camera br_view_getcamera(br_engine *, br_view);   // as shown now
+void     br_view_set_camera(br_engine *, br_view, br_camera const *, float glide);
+br_camera br_view_get_camera(br_engine *, br_view);   // as shown now
 // The view's output: an RGBA8 sRGB texture (GL name), width x height.
 uint32_t br_view_texture(br_engine *, br_view);
 // Copies the last drawn picture to rgba (width*height*4 bytes, rows top
@@ -684,13 +711,13 @@ typedef struct {
     int32_t commands;        // indirect draw commands submitted
     int32_t calls;           // GL draw calls made
     int64_t triangles;
-    int32_t shadow_cascades_drawn;
+    int32_t shadow_maps_drawn;
     int32_t refine_index;    // which refinement frame (0: not refining)
     int64_t gpu_bytes;       // GPU memory the engine and view hold
     int64_t frames_drawn, frames_skipped;
 } br_stats;
 br_stats br_view_stats(br_engine *, br_view);
-void     br_set_clock(br_engine *, double (*clock)(void *ctx), void *ctx);   // for cpu_*_ms
+void     br_clock_set(br_engine *, double (*clock)(void *ctx), void *ctx);   // for cpu_*_ms
 
 // ----------------------------------------------------------------------
 // Hooks
@@ -759,17 +786,24 @@ typedef struct {
     int32_t (*fetch)(void *ctx, br_str uri, br_arena *, br_str *out);
     int32_t (*decode)(void *ctx, br_str bytes, br_arena *, br_texdata *out);
 } br_gltfio;
+// What a load made; the arrays live in the engine (scratch may be freed).
 typedef struct {
-    br_node  root;
+    br_node  root;        // every node loaded is under it
     br_anim *anims;
-    int32_t  nanims;
+    br_mesh *meshes;      // one per glTF primitive
+    br_mat  *materials;
+    br_tex  *textures;
+    int32_t  nanims, nmeshes, nmaterials, ntextures, nnodes;
     br_v3    lo, hi;      // bounds of everything loaded
-    int32_t  nnodes, nmeshes, nmaterials, ntextures;
 } br_gltf;
-// scratch holds the parse (freed by the caller after); the result lives
-// in the engine. Returns 1 on success.
+// scratch holds the parse (freed by the caller after). Returns 1 on
+// success; on failure, what was made before the problem stays loaded (and
+// br_gltf_drop removes it).
 int32_t br_gltf_load(br_engine *, br_arena *scratch, br_str data,
                      br_gltfio const *, br_gltf *out);
+// Removes everything a load made: nodes, meshes, materials, textures,
+// animations. The struct is zeroed.
+void    br_gltf_drop(br_engine *, br_gltf *);
 
 // ----------------------------------------------------------------------
 // Hosted layer
@@ -784,7 +818,7 @@ br_arena br_newarena(ptrdiff_t blocksize);
 // A headless OpenGL 4.5 core context (EGL surfaceless; no window, no
 // display server), made current on this thread. Returns the glproc for
 // br_host, or null. The context lives until the process ends.
-void *(*br_hostgl(void))(void *ctx, char const *name);
+br_glproc br_hostgl(void);
 // The GPU's name (GL_RENDERER), once br_hostgl succeeded.
 char const *br_hostgl_renderer(void);
 // Workers on pthreads: n threads (0: one per processor).
@@ -914,6 +948,61 @@ void br_freechain(br_arena *a)
 #else
 #  define _Alignof_(T) 16
 #endif
+
+// Memory a drop gives back: blocks taken from the engine's arena are kept
+// on a free list (first fit, split) and reused before the arena is asked
+// again, so engines that make and drop meshes, shaders, animations and
+// glTF models for as long as they run do not grow without bound.
+typedef struct { char *p; iz n; } br__fblock;
+typedef struct { br__fblock *b; int32_t n, cap; } br__heap;
+
+// Best fit, the rest of the block kept; blocks are sorted by address and
+// neighbours merge when freed, so churn of mixed sizes settles.
+static void *br__heap_alloc(br_arena *a, br__heap *h, iz size)
+{
+    size = (size + 15) & ~(iz)15;
+    int32_t best = -1;
+    for (int32_t i = 0; h && i < h->n; i++)
+        if (h->b[i].n >= size && (best < 0 || h->b[i].n < h->b[best].n)) best = i;
+    if (best >= 0) {
+        char *p = h->b[best].p;
+        h->b[best].p += size;
+        h->b[best].n -= size;
+        if (h->b[best].n == 0) {
+            memmove(h->b + best, h->b + best + 1, (size_t)(h->n - best - 1) * sizeof *h->b);
+            h->n--;
+        }
+        memset(p, 0, (size_t)size);
+        return p;
+    }
+    return br_alloc(a, size, 16);
+}
+
+static void br__heap_free(br__heap *h, void *pv, iz size)
+{
+    char *p = (char *)pv;
+    size = (size + 15) & ~(iz)15;
+    if (!h || !p || size <= 0) return;
+    int32_t i = 0;
+    while (i < h->n && h->b[i].p < p) i++;
+    b32 left = i > 0 && h->b[i - 1].p + h->b[i - 1].n == p;
+    b32 right = i < h->n && p + size == h->b[i].p;
+    if (left && right) {
+        h->b[i - 1].n += size + h->b[i].n;
+        memmove(h->b + i, h->b + i + 1, (size_t)(h->n - i - 1) * sizeof *h->b);
+        h->n--;
+    } else if (left) {
+        h->b[i - 1].n += size;
+    } else if (right) {
+        h->b[i].p = p;
+        h->b[i].n += size;
+    } else if (h->n < h->cap) {
+        memmove(h->b + i + 1, h->b + i, (size_t)(h->n - i) * sizeof *h->b);
+        h->b[i].p = p;
+        h->b[i].n = size;
+        h->n++;
+    }   // the list is full: the block is lost (bounded, never corrupting)
+}
 
 static b32 br__streq(br_str a, char const *b)
 {
@@ -1276,12 +1365,17 @@ typedef struct {
 typedef struct { uint32_t count, instances, first, base, baseinst; } br__cmd;
 typedef struct { float pos[3]; uint32_t nrm, tan; float uv[2]; uint32_t col; } br__vtx;
 
+// A mesh's picking BVH (built on first use).
+typedef struct { br_v3 lo, hi; int32_t left, first, count; } br__bnode;   // leaf: count > 0
+typedef struct br__bvh { br__bnode *n; int32_t nn; uint32_t *tri; } br__bvh;
+
 typedef struct {
     int32_t   vfirst, vcount, ifirst, icount;
     br_v3     lo, hi;
     int32_t   lines;
-    br_v3    *cpu_pos;      // kept for picking (keep_geometry)
+    br_v3    *cpu_pos;      // kept for picking (unless no_pick_geometry)
     uint32_t *cpu_idx;
+    int32_t   cpu_vcap, cpu_icap;   // how many each was allocated for (freed by these)
     struct br__bvh *bvh;    // built on first pick
 } br__mesh;
 
@@ -1322,7 +1416,7 @@ typedef struct {
 } br__achan;
 typedef struct {
     br__achan *ch;
-    int32_t    nch;
+    int32_t    nch, cap;
     float      length;
 } br__anim;
 
@@ -1411,6 +1505,7 @@ struct br_engine {
     br__view **viewv;
     br__anim  *animv;
     br__ranges vranges, iranges, kranges;
+    br__heap   heap;                         // given-back blocks (see br__heap_alloc)
     int32_t    layers_used[4];               // texture layers per class
     int32_t   *layer_free[4];
     int32_t    nlayer_free[4];
@@ -1525,6 +1620,7 @@ static void br__gl_mesh(br_engine *, br__vtx const *, int32_t vfirst, int32_t nv
                         uint32_t const *idx, int32_t ifirst, int32_t ni);
 static b32  br__gl_tex(br_engine *, int32_t cls, int32_t layer, int32_t srgb, uint8_t const *rgba);
 static void br__gl_view_free(br_engine *, br__view *);
+static void br__gl_bake_now(br_engine *);
 static int32_t br__gl_draw(br_engine *, br__view *);
 static int32_t br__gl_read(br_engine *, br__view *, uint8_t *rgba);
 static uint32_t br__gl_view_texture(br__view *);
@@ -1547,8 +1643,6 @@ static br_desc br__desc_defaults(br_desc const *in)
     if (d.max_shaders <= 0) d.max_shaders = 32;
     if (d.vertex_bytes <= 0) d.vertex_bytes = 64 << 20;
     if (d.index_bytes <= 0) d.index_bytes = 32 << 20;
-    if (!in || !in->keep_geometry) d.keep_geometry = 1;
-    if (in && in->keep_geometry < 0) d.keep_geometry = 0;
     d.max_nodes = BR__MIN(d.max_nodes + 1, 1 << 20);
     d.max_meshes = BR__MIN(d.max_meshes + 1, 65535);
     d.max_materials = BR__MIN(d.max_materials + 1, 65535);
@@ -1646,6 +1740,8 @@ br_engine *br_new(br_arena *a, br_desc const *din, br_host const *host)
     br__ranges_init(a, &e->vranges, (int32_t)BR__MIN(e->d.vertex_bytes / 32, 0x7fffffff), 4096);
     br__ranges_init(a, &e->iranges, (int32_t)BR__MIN(e->d.index_bytes / 4, 0x7fffffff), 4096);
     br__ranges_init(a, &e->kranges, e->d.max_keys, 4096);
+    e->heap.b = BR__NEW(a, br__fblock, 4096);
+    e->heap.cap = e->heap.b ? 4096 : 0;
     ok = ok && e->vranges.free && e->iranges.free && e->kranges.free;
     if (!ok) {
         br__diag(e, BR_D_OOM, "br_new: the arena cannot hold the engine (see br_footprint)");
@@ -1663,7 +1759,7 @@ br_engine *br_new(br_arena *a, br_desc const *din, br_host const *host)
     e->wake = BR__INF;
     br_envdesc env;
     memset(&env, 0, sizeof env);
-    br_env(e, &env);
+    br_env_set(e, &env);
     if (e->host.glproc) {
         if (!br__gl_init(e)) {
             br__diag(e, BR_D_GL, "br_new: OpenGL 4.5 core is needed; drawing is off");
@@ -1681,7 +1777,7 @@ void br_free(br_engine *e)
     br__gl_free(e);
 }
 
-void br_set_clock(br_engine *e, double (*clock)(void *), void *ctx)
+void br_clock_set(br_engine *e, double (*clock)(void *), void *ctx)
 {
     if (!e) return;
     e->clock = clock;
@@ -1706,16 +1802,16 @@ static uint32_t br__pack1010102(float x, float y, float z, float w)
     return ((uint32_t)ix & 0x3ff) | ((uint32_t)iy & 0x3ff) << 10 | ((uint32_t)iz_ & 0x3ff) << 20 | ((uint32_t)iw & 3) << 30;
 }
 
-static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved);
+static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved, int32_t vcap, int32_t icap);
 
 br_mesh br_mesh_make(br_engine *e, br_meshdata const *md)
 {
-    return br__mesh_make(e, md, 0, 0, 0);
+    return br__mesh_make(e, md, 0, 0, 0, 0, 0);
 }
 
 // kp and ki: the kept geometry, reserved by a caller that builds the data
 // in the arena itself (shapes), so its own reset does not free them.
-static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved)
+static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved, int32_t vcap, int32_t icap)
 {
     br_mesh none = {0};
     if (!e || !md || !md->positions || md->nvertices <= 0 || md->nindices < 0 ||
@@ -1764,18 +1860,18 @@ static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uin
     br_mark mk = br_save(e->arena);
     // Work arrays come from the engine arena's free space and are given
     // back after; what is kept for picking is allocated first.
-    b32 keep = e->d.keep_geometry && !lines && !(md->flags & BR_MESH_NOPICK);
+    b32 keep = !e->d.no_pick_geometry && !lines && !(md->flags & BR_MESH_NOPICK);
     if (!keep) kp = 0, ki = 0;
     if (keep && !reserved) {
-        kp = BR__NEW(e->arena, br_v3, onv);
-        ki = BR__NEW(e->arena, uint32_t, ni);
-        if (!kp || !ki) {
-            br_reset(e->arena, mk);
+        kp = (br_v3 *)br__heap_alloc(e->arena, &e->heap, (iz)onv * (iz)sizeof(br_v3));
+        ki = (uint32_t *)br__heap_alloc(e->arena, &e->heap, (iz)ni * 4);
+        if (!kp || !ki) {   // no room to keep a copy: the mesh draws but is not picked
+            br__heap_free(&e->heap, kp, (iz)onv * (iz)sizeof(br_v3));
+            br__heap_free(&e->heap, ki, (iz)ni * 4);
             kp = 0;
             ki = 0;
-        } else {
-            mk = br_save(e->arena);
         }
+        mk = br_save(e->arena);
     }
     br__vtx *vt = BR__NEW(e->arena, br__vtx, onv);
     uint32_t *ix = BR__NEW(e->arena, uint32_t, ni);
@@ -1784,6 +1880,10 @@ static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uin
     br_v3 *bit = BR__NEW(e->arena, br_v3, onv);
     if (!vt || !ix || !nrm || !tan || !bit) {
         br_reset(e->arena, mk);
+        if (!reserved) {   // a reservation is the caller's to give back
+            br__heap_free(&e->heap, kp, (iz)onv * (iz)sizeof(br_v3));
+            br__heap_free(&e->heap, ki, (iz)ni * 4);
+        }
         br__ranges_give(&e->vranges, vfirst, onv);
         br__ranges_give(&e->iranges, ifirst, ni);
         br__pool_give(&e->meshes, s);
@@ -1861,6 +1961,8 @@ static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uin
     m->hi = hi;
     m->cpu_pos = kp;
     m->cpu_idx = ki;
+    m->cpu_vcap = reserved ? vcap : onv;
+    m->cpu_icap = reserved ? icap : ni;
     if (e->gl) br__gl_mesh(e, vt, vfirst, onv, ix, ifirst, ni);
     br_reset(e->arena, mk);
     br_mesh h = {br__handle(&e->meshes, s)};
@@ -1877,9 +1979,18 @@ void br_mesh_drop(br_engine *e, br_mesh mh)
     // nodes drawing it stop drawing (their slot is checked against the pool)
     for (int32_t i = 1; i <= e->nodes.hi; i++)
         if ((e->nodes.gen[i] & 1) && e->mesh[i] == s) e->mesh[i] = 0;
+    if (m->bvh) {
+        int32_t nt = m->icount / 3;
+        br__heap_free(&e->heap, m->bvh->tri, (iz)nt * 4);
+        br__heap_free(&e->heap, m->bvh->n, (iz)nt * 2 * (iz)sizeof(br__bnode));
+        br__heap_free(&e->heap, m->bvh, (iz)sizeof(br__bvh));
+    }
+    if (m->cpu_pos) br__heap_free(&e->heap, m->cpu_pos, (iz)m->cpu_vcap * (iz)sizeof(br_v3));
+    if (m->cpu_idx) br__heap_free(&e->heap, m->cpu_idx, (iz)m->cpu_icap * 4);
+    memset(m, 0, sizeof *m);
     e->drawable_dirty = 1;
     e->version++;
-    br__pool_give(&e->meshes, s);   // CPU copies stay in the arena until it is reset
+    br__pool_give(&e->meshes, s);
 }
 
 void br_mesh_bounds(br_engine *e, br_mesh mh, br_v3 *lo, br_v3 *hi)
@@ -1898,6 +2009,7 @@ typedef struct {
     int32_t nv, ni;
     br_v3 *kp;          // kept for picking, reserved first
     uint32_t *ki;
+    int32_t kvcap, kicap;
 } br__shape;
 
 // Reserves the kept geometry, then the work arrays; *mk is set to the
@@ -1906,9 +2018,11 @@ static b32 br__shape_new(br_engine *e, br__shape *s, int32_t nv, int32_t ni, br_
 {
     s->kp = 0;
     s->ki = 0;
-    if (e->d.keep_geometry) {
-        s->kp = BR__NEW(e->arena, br_v3, nv);
-        s->ki = BR__NEW(e->arena, uint32_t, ni);
+    s->kvcap = nv;
+    s->kicap = ni;
+    if (!e->d.no_pick_geometry) {
+        s->kp = (br_v3 *)br__heap_alloc(e->arena, &e->heap, (iz)nv * (iz)sizeof(br_v3));
+        s->ki = (uint32_t *)br__heap_alloc(e->arena, &e->heap, (iz)ni * 4);
     }
     *mk = br_save(e->arena);
     s->p = BR__NEW(e->arena, br_v3, nv);
@@ -1947,7 +2061,12 @@ static br_mesh br__shape_make(br_engine *e, br__shape *s)
     md.nvertices = s->nv;
     md.indices = s->ix;
     md.nindices = s->ni;
-    return br__mesh_make(e, &md, kp, ki, 1);
+    br_mesh m = br__mesh_make(e, &md, kp, ki, 1, s->kvcap, s->kicap);
+    if (!m.id) {   // the reservation is not kept by a mesh: given back
+        br__heap_free(&e->heap, kp, (iz)s->kvcap * (iz)sizeof(br_v3));
+        br__heap_free(&e->heap, ki, (iz)s->kicap * 4);
+    }
+    return m;
 }
 
 br_mesh br_box(br_engine *e, br_v3 size)
@@ -2196,7 +2315,7 @@ void br_tex_drop(br_engine *e, br_tex t)
     e->version++;
 }
 
-br_matdesc br_matdefaults(void)
+br_matdesc br_mat_defaults(void)
 {
     br_matdesc d;
     memset(&d, 0, sizeof d);
@@ -2215,7 +2334,7 @@ br_matdesc br_matdefaults(void)
 // Zeros to defaults (see br_matdesc).
 static br_matdesc br__matnorm(br_matdesc d)
 {
-    br_matdesc z = br_matdefaults();
+    br_matdesc z = br_mat_defaults();
     if (d.color.x == 0 && d.color.y == 0 && d.color.z == 0 && d.color.w == 0) d.color = z.color;
     if (d.roughness <= 0) d.roughness = z.roughness;
     if (d.reflectance <= 0) d.reflectance = z.reflectance;
@@ -2240,11 +2359,11 @@ static void br__mat_fill(br_engine *e, int32_t s, br_matdesc const *d)
     e->version++;
 }
 
-br_mat br_material(br_engine *e, br_matdesc const *d)
+br_mat br_mat_make(br_engine *e, br_matdesc const *d)
 {
     br_mat none = {0};
     if (!e) return none;
-    br_matdesc def = br_matdefaults();
+    br_matdesc def = br_mat_defaults();
     int32_t s = br__pool_take(&e->mats);
     if (s < 0) {
         br__diag(e, BR_D_FULL, "br_material: max_materials reached");
@@ -2273,11 +2392,11 @@ void br_mat_drop(br_engine *e, br_mat m)
     e->version++;
 }
 
-static br_str br__strdup(br_arena *a, br_str s)
+static br_str br__strdup(br_engine *e, br_str s)
 {
     br_str r = {0, 0};
     if (s.len <= 0 || !s.data) return r;
-    char *p = (char *)br_alloc(a, s.len + 1, 1);
+    char *p = (char *)br__heap_alloc(e->arena, &e->heap, s.len + 1);
     if (!p) return r;
     memcpy(p, s.data, (size_t)s.len);
     r.data = p;
@@ -2294,10 +2413,31 @@ br_shader br_shader_make(br_engine *e, br_str surface, br_str vertex)
         br__diag(e, BR_D_FULL, "br_shader_make: max_shaders reached");
         return none;
     }
-    e->shaderv[s].surface = br__strdup(e->arena, surface);
-    e->shaderv[s].vertex = br__strdup(e->arena, vertex);
+    e->shaderv[s].surface = br__strdup(e, surface);
+    e->shaderv[s].vertex = br__strdup(e, vertex);
     br_shader h = {br__handle(&e->shaders, s)};
     return h;
+}
+
+static void br__gl_forget_shader(br_engine *e, int32_t slot);
+
+void br_shader_drop(br_engine *e, br_shader sh)
+{
+    int32_t s = br__res(e, &e->shaders, sh.id, "br_shader_drop: stale shader");
+    if (s < 0) return;
+    for (int32_t m = 1; m <= e->mats.hi; m++) {
+        if (!(e->mats.gen[m] & 1) || e->matv[m].d.shader.id != sh.id) continue;
+        br_matdesc d = e->matv[m].d;
+        d.shader.id = 0;
+        br__mat_fill(e, m, &d);
+    }
+    br__heap_free(&e->heap, (void *)e->shaderv[s].surface.data, e->shaderv[s].surface.len + 1);
+    br__heap_free(&e->heap, (void *)e->shaderv[s].vertex.data, e->shaderv[s].vertex.len + 1);
+    memset(&e->shaderv[s], 0, sizeof e->shaderv[s]);
+    if (e->gl) br__gl_forget_shader(e, s);
+    br__pool_give(&e->shaders, s);
+    e->drawable_dirty = 1;
+    e->version++;
 }
 
 // ----------------------------------------------------------------------
@@ -2427,7 +2567,7 @@ void br_node_set(br_engine *e, br_node n, br_nodedesc const *d)
     br__node_fill(e, s, d);
 }
 
-void br_node_flags(br_engine *e, br_node n, uint32_t f)
+void br_node_set_flags(br_engine *e, br_node n, uint32_t f)
 {
     int32_t s = br__node(e, n);
     if (s <= 0 || e->flags[s] == f) return;
@@ -2435,7 +2575,7 @@ void br_node_flags(br_engine *e, br_node n, uint32_t f)
     br__touch_node(e, s);
 }
 
-void br_node_tint(br_engine *e, br_node n, br_v4 t)
+void br_node_set_tint(br_engine *e, br_node n, br_v4 t)
 {
     int32_t s = br__node(e, n);
     if (s <= 0) return;
@@ -2457,12 +2597,6 @@ br_m4 br_node_world(br_engine *e, br_node n)
 {
     int32_t s = br__node(e, n);
     return s < 0 ? br__m4id() : br__world_m4(e, s);
-}
-
-br_v3 br_node_position(br_engine *e, br_node n)
-{
-    int32_t s = br__node(e, n);
-    return s < 0 ? br__v3(0, 0, 0) : e->pos[s];
 }
 
 int32_t br_node_bounds(br_engine *e, br_node n, br_v3 *lo, br_v3 *hi)
@@ -3054,6 +3188,21 @@ void br_anim_stop(br_engine *e, br_anim a)
     }
 }
 
+void br_anim_drop(br_engine *e, br_anim a)
+{
+    int32_t s = br__res(e, &e->anims, a.id, "br_anim_drop: stale animation");
+    if (s < 0) return;
+    br_anim_stop(e, a);
+    br__anim *an = &e->animv[s];
+    for (int32_t i = 0; i < an->nch; i++) {
+        br__achan *c = &an->ch[i];
+        br__ranges_give(&e->kranges, c->keys, c->nkeys * (1 + (c->interp == 2 ? 12 : 4)));
+    }
+    br__heap_free(&e->heap, an->ch, (iz)(an->cap + 1) * (iz)sizeof(br__achan));
+    memset(an, 0, sizeof *an);
+    br__pool_give(&e->anims, s);
+}
+
 float br_anim_length(br_engine *e, br_anim a)
 {
     int32_t s = br__res(e, &e->anims, a.id, "br_anim_length: stale animation");
@@ -3204,7 +3353,7 @@ static void br__sh_add(float sh[9][3], br_v3 d, br_v3 c, float w)
     }
 }
 
-void br_env(br_engine *e, br_envdesc const *din)
+void br_env_set(br_engine *e, br_envdesc const *din)
 {
     if (!e || !din) return;
     br_envdesc d = *din;
@@ -3261,6 +3410,10 @@ void br_env(br_engine *e, br_envdesc const *din)
         for (int k = 0; k < 3; k++) e->sh[i][k] = sh[i][k] * norm * A[i] / BR__PI;
     e->env_dirty = 1;
     e->version++;
+    // with a GPU, the picture is uploaded and the cubes baked now: the
+    // caller may free its pixels when this returns
+    if (e->gl) br__gl_bake_now(e);
+    e->env.pixels = 0;
 }
 
 // ----------------------------------------------------------------------
@@ -3328,7 +3481,7 @@ void br_view_drop(br_engine *e, br_view vh)
     br__pool_give(&e->views, s);
 }
 
-void br_view_camera(br_engine *e, br_view vh, br_camera const *c, float glide)
+void br_view_set_camera(br_engine *e, br_view vh, br_camera const *c, float glide)
 {
     br__view *v = br__viewp(e, vh);
     if (!v || !c) return;
@@ -3344,7 +3497,7 @@ void br_view_camera(br_engine *e, br_view vh, br_camera const *c, float glide)
     }
 }
 
-br_camera br_view_getcamera(br_engine *e, br_view vh)
+br_camera br_view_get_camera(br_engine *e, br_view vh)
 {
     br__view *v = br__viewp(e, vh);
     br_camera z;
@@ -3520,16 +3673,15 @@ br_v3 br_project(br_engine *e, br_view vh, br_v3 p)
 // Picking: a BVH per mesh, built on first use
 // ----------------------------------------------------------------------
 
-typedef struct { br_v3 lo, hi; int32_t left, first, count; } br__bnode;   // leaf: count > 0
-typedef struct br__bvh { br__bnode *n; int32_t nn; uint32_t *tri; } br__bvh;
 
 static br__bvh *br__bvh_build(br_engine *e, br__mesh *m)
 {
     int32_t nt = m->icount / 3;
-    br__bvh *b = BR__NEW(e->arena, br__bvh, 1);
-    if (!b || nt <= 0) return 0;
-    b->tri = BR__NEW(e->arena, uint32_t, nt);
-    b->n = BR__NEW(e->arena, br__bnode, 2 * nt);
+    if (nt <= 0) return 0;
+    br__bvh *b = (br__bvh *)br__heap_alloc(e->arena, &e->heap, (iz)sizeof(br__bvh));
+    if (!b) return 0;
+    b->tri = (uint32_t *)br__heap_alloc(e->arena, &e->heap, (iz)nt * 4);
+    b->n = (br__bnode *)br__heap_alloc(e->arena, &e->heap, (iz)nt * 2 * (iz)sizeof(br__bnode));
     br_mark mk = br_save(e->arena);
     br_v3 *c = BR__NEW(e->arena, br_v3, nt);
     int32_t *stack = BR__NEW(e->arena, int32_t, 2 * nt + 2);
@@ -3698,7 +3850,7 @@ int32_t br_pick(br_engine *e, br_view vh, float x, float y, br_hit *hit)
 // Metal backend would replace it (and translate the GLSL in shaders/).
 
 // BEGIN GLSL (generated by tools/embed.py from shaders/; edit those)
-static char const br__glsl_ao_frag[] =
+static char const *const br__glsl_ao_frag[] = {
     "// Ambient occlusion at half size from the prepass depth: positions\n"
     "// rebuilt from depth, the normal from the flatter neighbours, a hemisphere\n"
     "// of samples (rotated per pixel and per refinement frame); each sample\n"
@@ -3760,8 +3912,9 @@ static char const br__glsl_ao_frag[] =
     "    }\n"
     "    o_color = vec4(pow(clamp(1.0 - occ / float(NS), 0.0, 1.0), 1.5), -P.z, 0.0, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_aoblur_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_aoblur_frag[] = {
     "// The occlusion blurred over 4x4, weighted by depth along the surface's\n"
     "// own slope, so it stays on its surface and the per-pixel rotation's\n"
     "// pattern is averaged away.\n"
@@ -3787,8 +3940,9 @@ static char const br__glsl_aoblur_frag[] =
     "        }\n"
     "    o_color = vec4(s / w, zc, 0.0, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_bloomdown_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_bloomdown_frag[] = {
     "// Bloom, down: a 13-tap filter (Jimenez, Call of Duty), the first level\n"
     "// weighting each group by 1/(1 + luma) so single bright pixels do not\n"
     "// flicker.\n"
@@ -3836,8 +3990,9 @@ static char const br__glsl_bloomdown_frag[] =
     "    vec3 s = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);\n"
     "    o_color = vec4(s, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_bloomup_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_bloomup_frag[] = {
     "// Bloom, up: a 3x3 tent of the smaller level, added onto the larger.\n"
     "in vec2 v_uv;\n"
     "layout(location = 0) out vec4 o_color;\n"
@@ -3854,8 +4009,9 @@ static char const br__glsl_bloomup_frag[] =
     "         textureLod(br_src, v_uv + vec2(-o.x, o.y), 0.0).rgb + textureLod(br_src, v_uv + vec2(o.x, o.y), 0.0).rgb;\n"
     "    o_color = vec4(s / 16.0, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_common_glsl[] =
+    "\n",
+    0};
+static char const *const br__glsl_common_glsl[] = {
     "// Shared by every brayer shader: the frame's values, the scene's buffers,\n"
     "// color, BRDF and sky functions.\n"
     "\n"
@@ -3927,7 +4083,7 @@ static char const br__glsl_common_glsl[] =
     "    if (peak < start) return c;\n"
     "    const float d = 1.0 - start;\n"
     "    float np = 1.0 - d * d / (peak + d - start);\n"
-    "    c *= np / peak;\n"
+    "    c *= np / peak;\n",
     "    float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0);\n"
     "    return mix(c, vec3(np), g);\n"
     "}\n"
@@ -3938,30 +4094,12 @@ static char const br__glsl_common_glsl[] =
     "    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n"
     "}\n"
     "\n"
-    "vec3 br_tone_agx(vec3 c)    // AgX base, Wrensch's polynomial fit\n"
-    "{\n"
-    "    const mat3 inm = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,\n"
-    "                          0.0784335999999992, 0.878468636469772, 0.0784336,\n"
-    "                          0.0792237451477643, 0.0791661274605434, 0.879142973793104);\n"
-    "    const mat3 outm = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,\n"
-    "                           -0.0980208811401368, 1.15190312990417, -0.0980434501171241,\n"
-    "                           -0.0990297440797205, -0.0989611768448433, 1.15107367264116);\n"
-    "    c = inm * max(c, vec3(1e-10));\n"
-    "    c = clamp(log2(c), -12.47393, 4.026069);\n"
-    "    c = (c + 12.47393) / 16.49999;\n"
-    "    vec3 x2 = c * c, x4 = x2 * x2;\n"
-    "    c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;\n"
-    "    c = outm * c;\n"
-    "    return br_srgb_to_linear(clamp(c, 0.0, 1.0));\n"
-    "}\n"
-    "\n"
     "vec3 br_tonemap(vec3 c)\n"
     "{\n"
     "    c *= u_env.z;\n"
     "    int t = int(u_misc.x);\n"
     "    if (t == 1) return br_tone_aces(c);\n"
-    "    if (t == 2) return br_tone_agx(c);\n"
-    "    if (t == 3) return clamp(c, 0.0, 1.0);\n"
+    "    if (t == 2) return clamp(c, 0.0, 1.0);\n"
     "    return br_tone_neutral(c);\n"
     "}\n"
     "\n"
@@ -4020,8 +4158,9 @@ static char const br__glsl_common_glsl[] =
     "{\n"
     "    return vec4(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u), float(c >> 24)) / 255.0;\n"
     "}\n"
-    "\n";
-static char const br__glsl_copy_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_copy_frag[] = {
     "// The finished picture to the output, dithered by half a step of 8 bits\n"
     "// in sRGB (no banding in gradients); encoded here when the target is a\n"
     "// plain one (u_encode), else by the sRGB target itself.\n"
@@ -4038,8 +4177,9 @@ static char const br__glsl_copy_frag[] =
     "    e = clamp(e + n / 255.0, 0.0, 1.0);\n"
     "    o_color = vec4(u_encode != 0 ? e : br_srgb_to_linear(e), 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_dfg_comp[] =
+    "\n",
+    0};
+static char const *const br__glsl_dfg_comp[] = {
     "// The DFG table: for each (NoV, perceptual roughness), the directional\n"
     "// albedo of the specular lobe split as f0 * x + y (Karis' split sum),\n"
     "// with height-correlated Smith visibility as the shading uses.\n"
@@ -4082,8 +4222,9 @@ static char const br__glsl_dfg_comp[] =
     "    }\n"
     "    imageStore(br_out, g, vec4(A / float(NS), B / float(NS), 0.0, 0.0));\n"
     "}\n"
-    "\n";
-static char const br__glsl_env_comp[] =
+    "\n",
+    0};
+static char const *const br__glsl_env_comp[] = {
     "// The environment cube: mode 0 bakes level 0 from the procedural sky or\n"
     "// the equirectangular picture; mode 1 prefilters one level for its\n"
     "// roughness (GGX, importance sampled, reading lower-resolution levels of\n"
@@ -4156,7 +4297,7 @@ static char const br__glsl_env_comp[] =
     "        if (NoL <= 0.0) continue;\n"
     "        float NoH = ct;\n"
     "        float D = br_D_GGX(NoH, a);\n"
-    "        float pdf = D / 4.0 + 1e-6;   // NoH / (4 VoH) with V = N\n"
+    "        float pdf = D / 4.0 + 1e-6;   // NoH / (4 VoH) with V = N\n",
     "        float sa = 1.0 / (float(NS) * pdf), sp = 4.0 * 3.14159265 / (6.0 * u_srcsize * u_srcsize);\n"
     "        float lod = a == 0.0 ? 0.0 : max(0.5 * log2(sa / sp) + 1.0, 0.0);\n"
     "        s += textureLod(br_srccube, L, lod).rgb * NoL;\n"
@@ -4164,8 +4305,9 @@ static char const br__glsl_env_comp[] =
     "    }\n"
     "    imageStore(br_out, g, vec4(s / max(w, 1e-6), 1.0));\n"
     "}\n"
-    "\n";
-static char const br__glsl_fs_vert[] =
+    "\n",
+    0};
+static char const *const br__glsl_fs_vert[] = {
     "// A triangle covering the target.\n"
     "out vec2 v_uv;\n"
     "void main()\n"
@@ -4174,8 +4316,9 @@ static char const br__glsl_fs_vert[] =
     "    v_uv = p;\n"
     "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_grid_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_grid_frag[] = {
     "// An endless grid on y = 0 (see grid.vert): lines antialiased by their\n"
     "// screen-space width, fading with distance and grazing angle.\n"
     "in vec3 v_world;\n"
@@ -4205,8 +4348,9 @@ static char const br__glsl_grid_frag[] =
     "    if (a <= 0.003) discard;\n"
     "    o_color = vec4(col * a, a);   // a display color; alpha is masked off\n"
     "}\n"
-    "\n";
-static char const br__glsl_grid_vert[] =
+    "\n",
+    0};
+static char const *const br__glsl_grid_vert[] = {
     "// The ground grid: a square on y = 0 round the eye, snapped to the grid\n"
     "// step so lines stay put, wide enough that the lines have faded at its\n"
     "// edge. Real geometry, so depth testing is early and the sky is skipped.\n"
@@ -4220,8 +4364,9 @@ static char const br__glsl_grid_vert[] =
     "    v_world = vec3(p.x, 0.0, p.y);\n"
     "    gl_Position = u_vp * vec4(v_world, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_line_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_line_frag[] = {
     "// Line meshes: unlit, fogged.\n"
     "in vec4 v_col;\n"
     "in vec3 v_world;\n"
@@ -4238,8 +4383,9 @@ static char const br__glsl_line_frag[] =
     "    }\n"
     "    o_color = vec4(c, 0.0);   // a display color: not tone mapped\n"
     "}\n"
-    "\n";
-static char const br__glsl_line_vert[] =
+    "\n",
+    0};
+static char const *const br__glsl_line_vert[] = {
     "// Line meshes: each segment a quad width pixels wide, expanded here.\n"
     "// Six vertices a segment; gl_VertexID / 6 is the segment (the command's\n"
     "// first is the mesh's first index times 3), its two vertex indices read\n"
@@ -4287,8 +4433,9 @@ static char const br__glsl_line_vert[] =
     "    v_world = b ? wb : wa;\n"
     "    v_slot = a_slot;\n"
     "}\n"
-    "\n";
-static char const br__glsl_mesh_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_mesh_frag[] = {
     "// Surfaces: the material read, the app's surface code, lit by the sun\n"
     "// (shadowed), the clustered lights and the environment; fogged; written\n"
     "// tone mapped (direct) or as HDR. Variants by defines:\n"
@@ -4367,7 +4514,7 @@ static char const br__glsl_mesh_frag[] =
     "\n"
     "vec4 br_mtex(uint ref, br_uvs u)\n"
     "{\n"
-    "    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);\n"
+    "    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);\n",
     "    return br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x + br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y\n"
     "         + br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;\n"
     "}\n"
@@ -4434,7 +4581,7 @@ static char const br__glsl_mesh_frag[] =
     "    float NoL = dot(P.n, l);\n"
     "    if (NoL <= 0.0) return vec3(0.0);\n"
     "    vec3 h = normalize(P.v + l);\n"
-    "    float NoH = clamp(dot(P.n, h), 0.0, 1.0), LoH = clamp(dot(l, h), 0.0, 1.0);\n"
+    "    float NoH = clamp(dot(P.n, h), 0.0, 1.0), LoH = clamp(dot(l, h), 0.0, 1.0);\n",
     "    float D = br_D_GGX(NoH, P.a), V = br_V_SmithGGXCorrelated(P.NoV, NoL, P.a);\n"
     "    vec3 F = br_F_Schlick(P.f0, LoH);\n"
     "    vec3 spec = D * V * F * P.ecomp;\n"
@@ -4496,7 +4643,7 @@ static char const br__glsl_mesh_frag[] =
     "            vec3 q3 = sp.xyz / sp.w;\n"
     "            vec2 uv = q3.xy * 0.5 + 0.5;\n"
     "            if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {\n"
-    "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n"
+    "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n",
     "                float sh = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))\n"
     "                         + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));\n"
     "                att *= sh * 0.25;\n"
@@ -4581,7 +4728,7 @@ static char const br__glsl_mesh_frag[] =
     "            n = normalize(t * tn.x + b * tn.y + n * max(tn.z, 1e-3));\n"
     "        }\n"
     "    }\n"
-    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);\n"
+    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);\n",
     "    s.emissive = M.emissive.rgb;\n"
     "    if (M.tex2.x != 0u) s.emissive *= br_mtex(M.tex2.x, U).rgb;\n"
     "    s.normal = n;\n"
@@ -4620,8 +4767,9 @@ static char const br__glsl_mesh_frag[] =
     "#endif\n"
     "#endif\n"
     "}\n"
-    "\n";
-static char const br__glsl_mesh_vert[] =
+    "\n",
+    0};
+static char const *const br__glsl_mesh_vert[] = {
     "// Meshes: every draw of a pipeline in one multi-draw; a_slot (per\n"
     "// instance, offset by each command's base instance) names the node.\n"
     "layout(location = 0) in vec3 a_pos;\n"
@@ -4684,8 +4832,9 @@ static char const br__glsl_mesh_vert[] =
     "    gl_Position = u_vp * vec4(v.world, 1.0);\n"
     "#endif\n"
     "}\n"
-    "\n";
-static char const br__glsl_post_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_post_frag[] = {
     "// The HDR picture to display colors: bloom mixed in, tone mapped,\n"
     "// outlines drawn round outlined nodes; written linear (the target\n"
     "// accumulates refinement frames, or is the sRGB output).\n"
@@ -4744,7 +4893,7 @@ static char const br__glsl_post_frag[] =
     "            c = mix(c, oc.rgb, oc.a * clamp(cov / 3.0, 0.0, 1.0));\n"
     "        }\n"
     "        if (m0 > 0.1) {\n"
-    "            int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;\n"
+    "            int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;\n",
     "            c = mix(c, u_outline[g].rgb, 0.08);\n"
     "        }\n"
     "    }\n"
@@ -4755,8 +4904,9 @@ static char const br__glsl_post_frag[] =
     "    }\n"
     "    o_color = vec4(c, 1.0);\n"
     "}\n"
-    "\n";
-static char const br__glsl_sky_frag[] =
+    "\n",
+    0};
+static char const *const br__glsl_sky_frag[] = {
     "// The environment as background, where nothing was drawn (depth 0).\n"
     "in vec2 v_uv;\n"
     "layout(location = 0) out vec4 o_color;\n"
@@ -4773,7 +4923,8 @@ static char const br__glsl_sky_frag[] =
     "    if (u_misc.y > 0.0) c = br_tonemap(c);\n"
     "    o_color = vec4(c, 1.0);\n"
     "}\n"
-    "\n";
+    "\n",
+    0};
 // END GLSL
 
 #if defined(_WIN32) && !defined(_WIN64)
@@ -5104,6 +5255,24 @@ static void br__gl_free(br_engine *e)
     e->gl = 0;
 }
 
+// A dropped custom shader's programs (keyed by its slot) are deleted, so a
+// new shader in the slot is compiled afresh.
+static void br__gl_forget_shader(br_engine *e, int32_t slot)
+{
+    br__gl *g = e->gl;
+    for (int32_t i = 0; i < g->nprogs;) {
+        uint64_t k = g->progs[i].key;
+        int32_t pipe = (int32_t)(k >> 8), kind = (int32_t)(k & 255);
+        b32 mesh = kind == BR__P_MESH || kind == BR__P_DEPTH || kind == BR__P_SHADOW || kind == BR__P_OUTLINE;
+        if (mesh && ((pipe >> 2) & 31) == slot) {
+            if (g->progs[i].prog) g->f.DeleteProgram(g->progs[i].prog);
+            g->progs[i] = g->progs[--g->nprogs];
+        } else {
+            i++;
+        }
+    }
+}
+
 static void br__gl_mesh(br_engine *e, br__vtx const *v, int32_t vfirst, int32_t nv, uint32_t const *idx, int32_t ifirst, int32_t ni)
 {
     br__glf *f = &e->gl->f;
@@ -5189,12 +5358,29 @@ static b32 br__gl_tex(br_engine *e, int32_t cls, int32_t layer, int32_t srgb, ui
 
 // ---- Programs ---------------------------------------------------------
 
+// A shader's chunks (see tools/embed.py) as one string in the arena.
+static char const *br__join(br_arena *a, char const *const *parts)
+{
+    iz n = 0;
+    for (char const *const *q = parts; *q; q++) n += (iz)strlen(*q);
+    char *p = (char *)br_alloc(a, n + 1, 1);
+    if (!p) return "";
+    n = 0;
+    for (char const *const *q = parts; *q; q++) {
+        iz k = (iz)strlen(*q);
+        memcpy(p + n, *q, (size_t)k);
+        n += k;
+    }
+    return p;
+}
+
 // Builds a source: version, defines, the common part, then body with the
 // app's hook code inserted at marker.
-static br_str br__src(br_arena *a, char const *defs, char const *body, br_str hook, char const *marker)
+static br_str br__src(br_arena *a, char const *defs, char const *const *bodyparts, br_str hook, char const *marker)
 {
     char const *ver = "#version 450\n";
-    iz nv = (iz)strlen(ver), nd = (iz)strlen(defs), nc = (iz)strlen(br__glsl_common_glsl), nb = (iz)strlen(body);
+    char const *common = br__join(a, br__glsl_common_glsl), *body = br__join(a, bodyparts);
+    iz nv = (iz)strlen(ver), nd = (iz)strlen(defs), nc = (iz)strlen(common), nb = (iz)strlen(body);
     br_str r = {0, 0};
     char *p = (char *)br_alloc(a, nv + nd + nc + nb + hook.len + 2, 1);
     if (!p) return r;
@@ -5203,7 +5389,7 @@ static br_str br__src(br_arena *a, char const *defs, char const *body, br_str ho
     iz n = 0;
     memcpy(p + n, ver, (size_t)nv); n += nv;
     memcpy(p + n, defs, (size_t)nd); n += nd;
-    memcpy(p + n, br__glsl_common_glsl, (size_t)nc); n += nc;
+    memcpy(p + n, common, (size_t)nc); n += nc;
     memcpy(p + n, body, (size_t)at); n += at;
     if (hook.len) { memcpy(p + n, hook.data, (size_t)hook.len); n += hook.len; p[n++] = '\n'; }
     memcpy(p + n, body + at, (size_t)(nb - at)); n += nb - at;
@@ -5306,7 +5492,7 @@ static unsigned br__prog(br_engine *e, int32_t kind, int32_t pipe)
         break;
     }
     default: {
-        char const *body = kind == BR__P_SKY ? br__glsl_sky_frag : kind == BR__P_GRID ? br__glsl_grid_frag
+        char const *const *body = kind == BR__P_SKY ? br__glsl_sky_frag : kind == BR__P_GRID ? br__glsl_grid_frag
                          : kind == BR__P_AO ? br__glsl_ao_frag : kind == BR__P_AOBLUR ? br__glsl_aoblur_frag
                          : kind == BR__P_BLOOMDOWN ? br__glsl_bloomdown_frag
                          : kind == BR__P_BLOOMUP ? br__glsl_bloomup_frag : kind == BR__P_POST ? br__glsl_post_frag
@@ -6040,7 +6226,7 @@ static void br__upload_mats(br_engine *e)
     br__gmat *m = BR__NEW(&g->scratch, br__gmat, n);
     if (!m) return;
     for (int32_t s = 0; s < n; s++) {
-        br_matdesc d = (s && (e->mats.gen[s] & 1)) ? e->matv[s].d : br_matdefaults();
+        br_matdesc d = (s && (e->mats.gen[s] & 1)) ? e->matv[s].d : br_mat_defaults();
         br__gmat *o = &m[s];
         o->color[0] = d.color.x; o->color[1] = d.color.y; o->color[2] = d.color.z; o->color[3] = d.color.w;
         o->emissive[0] = d.emissive.x * d.emissive_strength;
@@ -6084,7 +6270,7 @@ static void br__bake_env(br_engine *e)
     br__glf *f = &g->f;
     unsigned pe = br__prog(e, BR__P_ENV, 0);
     if (!pe) { e->env_dirty = 0; return; }
-    b32 image = e->env.kind == BR_ENV_IMAGE && e->env.pixels;
+    b32 image = e->env.kind == BR_ENV_IMAGE && e->env.pixels;   // (only while br_env_set runs)
     if (image) {
         if (g->envimg && (g->envimg_w != e->env.width || g->envimg_h != e->env.height)) {
             f->DeleteTextures(1, &g->envimg);
@@ -6146,6 +6332,13 @@ static void br__bake_env(br_engine *e)
     }
     br__glcheck(e, "environment bake");
     e->env_dirty = 0;
+}
+
+static void br__gl_bake_now(br_engine *e)
+{
+    br__bake_env(e);
+    e->gl->f.BindBufferBase(BR__GL_UNIFORM_BUFFER, 0, 0);
+    e->gl->f.UseProgram(0);
 }
 
 // ---- Drawing ------------------------------------------------------------
@@ -6416,7 +6609,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     u->env[0] = 5;
     u->env[2] = expo;
     u->env[3] = v->d.ao_strength > 0 ? BR__MIN(v->d.ao_strength, 1.0f) : 0.8f;
-    u->misc[0] = (float)BR__CLAMP(v->d.tonemap, 0, 3);
+    u->misc[0] = (float)BR__CLAMP(v->d.tonemap, 0, 2);
     u->misc[1] = g->post ? 0.0f : 1.0f;
     u->misc[2] = (float)v->refine;
     u->misc[3] = (feat & BR_AO) ? 1.0f : 0.0f;
@@ -6914,7 +7107,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     v->st.commands = L.ncmds;
     v->st.calls = calls;
     v->st.triangles = tris;
-    v->st.shadow_cascades_drawn = nshadow;
+    v->st.shadow_maps_drawn = nshadow;
     v->st.refine_index = v->refine;
     v->st.gpu_bytes = G->bytes + g->bytes;
     v->st.frames_drawn++;
@@ -7352,7 +7545,7 @@ static void br__tf_materials(br__gl_tf *g)
     if (!g->mats) { g->nmats = 0; return; }
     for (int32_t i = 0; i < g->nmats; i++) {
         int32_t m = br__jat(&g->j, arr, i);
-        br_matdesc d = br_matdefaults();
+        br_matdesc d = br_mat_defaults();
         int32_t pbr = br__jget(&g->j, m, "pbrMetallicRoughness");
         int32_t bc = br__jget(&g->j, pbr, "baseColorFactor");
         if (br__jcount(&g->j, bc) == 4)
@@ -7381,7 +7574,7 @@ static void br__tf_materials(br__gl_tf *g)
         d.alpha = br__streq(am, "MASK") ? BR_MASK : br__streq(am, "BLEND") ? BR_BLEND : BR_OPAQUE;
         d.alpha_cutoff = (float)br__jf(&g->j, m, "alphaCutoff", 0.5);
         if (br__jf(&g->j, m, "doubleSided", 0) != 0) d.flags |= BR_MAT_DOUBLE_SIDED;
-        g->mats[i] = br_material(g->e, &d);
+        g->mats[i] = br_mat_make(g->e, &d);
     }
 }
 
@@ -7567,14 +7760,15 @@ int32_t br_gltf_load(br_engine *e, br_arena *scratch, br_str data, br_gltfio con
     // animations: translation, rotation and scale channels, as paths
     int32_t anims = br__jget(&g.j, g.root, "animations");
     int32_t na = BR__MIN(br__jcount(&g.j, anims), 256);
-    out->anims = BR__NEW(scratch, br_anim, na + 1);
+    out->anims = (br_anim *)br__heap_alloc(e->arena, &e->heap, (iz)(na + 1) * 4);
     for (int32_t ai = 0; ai < na && out->anims; ai++) {
         int32_t an = br__jat(&g.j, anims, ai), chans = br__jget(&g.j, an, "channels"), samps = br__jget(&g.j, an, "samplers");
         int32_t nch = BR__MIN(br__jcount(&g.j, chans), 4096);
         int32_t s = br__pool_take(&e->anims);
         if (s < 0) { br__diag(e, BR_D_FULL, "glTF: too many animations"); break; }
         br__anim *A = &e->animv[s];
-        A->ch = BR__NEW(e->arena, br__achan, nch + 1);
+        A->ch = (br__achan *)br__heap_alloc(e->arena, &e->heap, (iz)(nch + 1) * (iz)sizeof(br__achan));
+        A->cap = nch;
         A->nch = 0;
         A->length = 0;
         for (int32_t c = 0; c < nch && A->ch; c++) {
@@ -7618,10 +7812,40 @@ int32_t br_gltf_load(br_engine *e, br_arena *scratch, br_str data, br_gltfio con
     br_update(e, e->now);
     br_node_bounds(e, out->root, &out->lo, &out->hi);
     out->nnodes = made;
-    out->nmeshes = g.nmeshes;
-    out->nmaterials = g.nmats;
-    out->ntextures = g.ntex;
+    // what was made, kept in the engine for br_gltf_drop
+    int32_t nm = 0, nt = 0;
+    for (int32_t i = 0; i < g.nmeshes; i++) nm += g.nprims ? g.nprims[i] : 0;
+    for (int32_t i = 0; i < g.ntex; i++) nt += (g.tex[0][i].id != 0) + (g.tex[1][i].id != 0);
+    out->meshes = (br_mesh *)br__heap_alloc(e->arena, &e->heap, (iz)(nm + 1) * 4);
+    out->materials = (br_mat *)br__heap_alloc(e->arena, &e->heap, (iz)(g.nmats + 1) * 4);
+    out->textures = (br_tex *)br__heap_alloc(e->arena, &e->heap, (iz)(nt + 1) * 4);
+    if (out->meshes)
+        for (int32_t i = 0; i < g.nmeshes; i++)
+            for (int32_t k = 0; k < g.nprims[i]; k++) out->meshes[out->nmeshes++] = *(br_mesh *)((char *)g.prims[i] + (iz)k * 8);
+    if (out->materials)
+        for (int32_t i = 0; i < g.nmats; i++) out->materials[out->nmaterials++] = g.mats[i];
+    if (out->textures)
+        for (int32_t i = 0; i < g.ntex; i++)
+            for (int k = 0; k < 2; k++)
+                if (g.tex[k][i].id) out->textures[out->ntextures++] = g.tex[k][i];
+    if (!out->meshes || !out->materials || !out->textures) br__tfbad(&g, "glTF: out of memory for the lists of what was made");
     return !g.bad;
+}
+
+void br_gltf_drop(br_engine *e, br_gltf *g)
+{
+    if (!e || !g) return;
+    br_node_drop(e, g->root);
+    for (int32_t i = 0; i < g->nanims && g->anims; i++) br_anim_drop(e, g->anims[i]);
+    for (int32_t i = 0; i < g->nmeshes && g->meshes; i++) br_mesh_drop(e, g->meshes[i]);
+    for (int32_t i = 0; i < g->nmaterials && g->materials; i++) br_mat_drop(e, g->materials[i]);
+    for (int32_t i = 0; i < g->ntextures && g->textures; i++) br_tex_drop(e, g->textures[i]);
+    // the arrays were made with one spare entry each
+    br__heap_free(&e->heap, g->anims, (iz)(g->nanims + 1) * 4);
+    br__heap_free(&e->heap, g->meshes, (iz)(g->nmeshes + 1) * 4);
+    br__heap_free(&e->heap, g->materials, (iz)(g->nmaterials + 1) * 4);
+    br__heap_free(&e->heap, g->textures, (iz)(g->ntextures + 1) * 4);
+    memset(g, 0, sizeof *g);
 }
 
 // ======================================================================
@@ -7710,23 +7934,34 @@ int32_t br_writefile(char const *path, br_str s)
 // ---- Headless OpenGL: EGL surfaceless, loaded at run time ---------------
 
 typedef void *br__EGLDisplay;
-typedef void *(*br__eglproc)(char const *);
+typedef br_glfn (*br__eglproc)(char const *);
+
+// dlsym's object pointer as a function pointer: POSIX guarantees they are
+// the same size and representation; copied, not cast (ISO C forbids the
+// cast).
+static br_glfn br__dlfn(void *lib, char const *name)
+{
+    void *p = dlsym(lib, name);
+    br_glfn f;
+    memcpy(&f, &p, sizeof f);
+    return f;
+}
 static void *br__egl_lib;
 static br__eglproc br__egl_getproc;
 static char const *br__renderer;
 
-static void *br__hostglproc(void *ctx, char const *name)
+static br_glfn br__hostglproc(void *ctx, char const *name)
 {
     (void)ctx;
-    return br__egl_getproc ? (void *)br__egl_getproc(name) : 0;
+    return br__egl_getproc ? br__egl_getproc(name) : 0;
 }
 
-void *(*br_hostgl(void))(void *, char const *)
+br_glproc br_hostgl(void)
 {
     if (br__egl_getproc && br__renderer) return br__hostglproc;
     br__egl_lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!br__egl_lib) return 0;
-    br__egl_getproc = (br__eglproc)dlsym(br__egl_lib, "eglGetProcAddress");
+    br__egl_getproc = (br__eglproc)br__dlfn(br__egl_lib, "eglGetProcAddress");
     if (!br__egl_getproc) return 0;
     typedef br__EGLDisplay (*getpd)(unsigned, void *, int32_t const *);
     typedef unsigned (*init_t)(br__EGLDisplay, int32_t *, int32_t *);
@@ -7734,10 +7969,10 @@ void *(*br_hostgl(void))(void *, char const *)
     typedef void *(*ctx_t)(br__EGLDisplay, void *, void *, int32_t const *);
     typedef unsigned (*cur_t)(br__EGLDisplay, void *, void *, void *);
     getpd gpd = (getpd)br__egl_getproc("eglGetPlatformDisplayEXT");
-    init_t init = (init_t)dlsym(br__egl_lib, "eglInitialize");
-    bind_t bind = (bind_t)dlsym(br__egl_lib, "eglBindAPI");
-    ctx_t mk = (ctx_t)dlsym(br__egl_lib, "eglCreateContext");
-    cur_t cur = (cur_t)dlsym(br__egl_lib, "eglMakeCurrent");
+    init_t init = (init_t)br__dlfn(br__egl_lib, "eglInitialize");
+    bind_t bind = (bind_t)br__dlfn(br__egl_lib, "eglBindAPI");
+    ctx_t mk = (ctx_t)br__dlfn(br__egl_lib, "eglCreateContext");
+    cur_t cur = (cur_t)br__dlfn(br__egl_lib, "eglMakeCurrent");
     if (!gpd || !init || !bind || !mk || !cur) return 0;
     // EGL_PLATFORM_SURFACELESS_MESA: no display server, no window
     br__EGLDisplay d = gpd(0x31DD, 0, 0);

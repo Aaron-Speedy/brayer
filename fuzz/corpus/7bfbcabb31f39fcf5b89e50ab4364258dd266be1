@@ -1,1 +1,0 @@
-{"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "children": [1]}, {"mrnentType": 5126, "count": 2, "type"	: "VEC4"}], "animations": [{"channels": [{"sampler-": 5, "target": {"node": 1, "path": "rotation"}}3], "samplers": [{"%nput": 2, "output": 3, "interpolation": "LINEAR"}]}]}

@@ -18,15 +18,15 @@ layout) and `platen` (text input) are also parts of the press.
 br_arena   a = br_newarena(1 << 20);
 br_host    h = {.glproc = br_hostgl()};          // or SDL_GL_GetProcAddress
 br_engine *e = br_new(&a, 0, &h);
-br_matdesc m = br_matdefaults();
+br_matdesc m = br_mat_defaults();
 m.color = br_rgb(0xd04020);
 br_node box = br_node_make(e, &(br_nodedesc){
-    .mesh = br_box(e, (br_v3){1, 1, 1}), .mat = br_material(e, &m)});
+    .mesh = br_box(e, (br_v3){1, 1, 1}), .mat = br_mat_make(e, &m)});
 br_light_make(e, &(br_lightdesc){.kind = BR_SUN,
     .direction = {-0.4f, -1, -0.3f}, .intensity = 3, .shadows = 1});
 br_view v = br_view_make(e, &(br_viewdesc){.width = 800, .height = 600,
     .features = BR_SHADOWS | BR_SKY});
-br_view_camera(e, v, &(br_camera){.position = {3, 2, 4}}, 0);
+br_view_set_camera(e, v, &(br_camera){.position = {3, 2, 4}}, 0);
 
 // Motion is stated once; the engine animates every frame.
 br_move(e, box, BR_ROT, &(br_motion){.kind = BR_RATE,
@@ -134,4 +134,8 @@ Tests render headless (EGL surfaceless); nothing opens a window.
 | `notes/research.md`| what the best renderers do, and what brayer takes |
 | `STATUS.md`        | milestones, measurements, what is next            |
 
-Public domain (unlicense terms, as anvil, galley and platen).
+## License
+
+The Unlicense: brayer is in the public domain (see `LICENSE`). It
+contains no third-party code or assets; algorithms taken from
+publications are credited in `THIRD-PARTY.md`.

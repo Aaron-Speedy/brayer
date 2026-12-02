@@ -1,1 +1,0 @@
-{"asse]": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 5, "children": [1]}, {"mype": "VEC4"}], "animations": [{"channels": [{"samuler": 0, "target": {"path": 1, "path": "rotation"}}], "splers": [{"ounterpolation": "LINEAR"}]}]}

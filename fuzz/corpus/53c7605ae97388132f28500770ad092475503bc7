@@ -1,1 +1,0 @@
-{"scenes": [{"nod~s": [0]}],  "animations": [{"channels": [{"sampler": 0, "target": {"node": 888888.888888888888888888888888888881, "path": "rotation"}}], "lers": [{"input": 2, "output": 3, "ion": "LINEAR"}]}]}
