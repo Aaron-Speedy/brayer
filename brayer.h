@@ -273,8 +273,9 @@ typedef struct {
 } br_diag;
 
 // An OpenGL function as a loader returns it (cast to its real type to
-// call), and a loader: eglGetProcAddress, glfwGetProcAddress, and
-// SDL_GL_GetProcAddress (SDL3; SDL2's returns void *: wrap it).
+// call), and a loader: a two-line wrapper round the platform's
+// (eglGetProcAddress, glfwGetProcAddress, SDL_GL_GetProcAddress), which
+// take only the name.
 typedef void (*br_glfn)(void);
 typedef br_glfn (*br_glproc)(void *ctx, char const *name);
 

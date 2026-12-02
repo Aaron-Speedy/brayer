@@ -294,6 +294,112 @@ static void test_env_image(void)
     br_freechain(&a);
 }
 
+// Drawing into the host's framebuffer gives the picture the view's own
+// texture holds.
+static void test_to_framebuffer(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_spheres(e, 0x2f6fb0);
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.6f, -0.7f}, .intensity = 3});
+    void (*createtex)(unsigned, int, unsigned *) = (void (*)(unsigned, int, unsigned *))glproc(0, "glCreateTextures");
+    void (*storage)(unsigned, int, unsigned, int, int) = (void (*)(unsigned, int, unsigned, int, int))glproc(0, "glTextureStorage2D");
+    void (*createfb)(int, unsigned *) = (void (*)(int, unsigned *))glproc(0, "glCreateFramebuffers");
+    void (*attach)(unsigned, unsigned, unsigned, int) = (void (*)(unsigned, unsigned, unsigned, int))glproc(0, "glNamedFramebufferTexture");
+    void (*getimg)(unsigned, int, unsigned, unsigned, int, void *) = (void (*)(unsigned, int, unsigned, unsigned, int, void *))glproc(0, "glGetTextureImage");
+    unsigned tex, fb;
+    createtex(0x0DE1, 1, &tex);
+    storage(tex, 1, 0x8058, W, H);   // a plain RGBA8 target
+    createfb(1, &fb);
+    attach(fb, 0x8CE0, tex, 0);
+    for (int path = 0; path < 2; path++) {
+        br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = path ? BR_HDR | BR_SKY : BR_SKY,
+                                                  .to_framebuffer = 1, .framebuffer = fb});
+        br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 7.5f}, .fov = 0.75f}, 0);
+        shoot(e, v, 0, px);
+        getimg(tex, 0, 0x1908, 0x1401, (int)sizeof px2, px2);
+        int worst = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W * 4; x++) {
+                int d = abs((int)px[(H - 1 - y) * W * 4 + x] - (int)px2[y * W * 4 + x]);   // GL rows are bottom first
+                if (d > worst) worst = d;
+            }
+        CHECK(worst <= 2, "%s path: the host framebuffer differs from the view's texture by %d", path ? "HDR" : "direct", worst);
+        br_view_drop(e, v);
+    }
+    br_freechain(&a);
+}
+
+// The options no other test reaches: layers, hidden subtrees, alpha-mask
+// holes, flat shading, camera glides, render scale, 2x and 8x MSAA, ACES.
+static void test_options(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    br_mesh q = br_plane(e, 1, 1);
+    br_quat up = br_axis_angle((br_v3){1, 0, 0}, 1.5707963f);
+    br_matdesc u = {.flags = BR_MAT_UNLIT, .color = br_rgb(0xffffff)};
+    br_mat white = br_mat_make(e, &u);
+    br_node other = br_node_make(e, &(br_nodedesc){.mesh = q, .mat = white, .position = {-1.5f, 0, 0}, .rotation = up, .layers = 2});
+    br_node parent = br_node_make(e, &(br_nodedesc){.position = {0, 0, 0}});
+    br_node_make(e, &(br_nodedesc){.parent = parent, .mesh = q, .mat = white, .rotation = up});
+    // a checker in alpha: holes where alpha is 0
+    static uint8_t ck[64 * 64 * 4];
+    for (int i = 0; i < 64 * 64; i++) { ck[i * 4] = ck[i * 4 + 1] = ck[i * 4 + 2] = 255; ck[i * 4 + 3] = (((i % 64) / 16 + (i / 64) / 16) & 1) ? 255 : 0; }
+    br_matdesc m = u;
+    m.alpha = BR_MASK;
+    m.color_tex = br_tex_make(e, &(br_texdata){ck, 64, 64, 1});
+    br_node_make(e, &(br_nodedesc){.mesh = q, .mat = br_mat_make(e, &m), .position = {1.5f, 0, 0}, .rotation = up});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .layers = 1, .background = br_rgb(0x000000), .msaa = 1});
+    br_camera cam = {.position = {0, 0, 5}, .ortho = 3};
+    br_view_set_camera(e, v, &cam, 0);
+    shoot(e, v, 0, px);
+    br_v3 po = br_project(e, v, (br_v3){-1.5f, 0, 0}), pc = br_project(e, v, (br_v3){0, 0, 0});
+    br_v3 h1 = br_project(e, v, (br_v3){1.5f - 0.375f, 0.375f, 0}), h2 = br_project(e, v, (br_v3){1.5f - 0.125f, 0.375f, 0});
+    #define PX(p) px[((int)(p).y * W + (int)(p).x) * 4]
+    CHECK(PX(po) < 10 && PX(pc) > 245, "layers: another layer's node is not drawn (%d), this layer's is (%d)", PX(po), PX(pc));
+    CHECK((PX(h1) < 10) != (PX(h2) < 10), "alpha mask: holes and solid cells alternate (%d %d)", PX(h1), PX(h2));
+    br_node_set_flags(e, parent, BR_HIDDEN);
+    shoot(e, v, 0.1, px);
+    CHECK(PX(pc) < 10, "a hidden parent hides its child (%d)", PX(pc));
+    br_node_set_flags(e, other, 0);
+    // a camera glide: frames needed while it glides, there at the end
+    br_view_set_camera(e, v, &(br_camera){.position = {2, 0, 5}, .target = {2, 0, 0}, .ortho = 3}, 1.0f);
+    br_update(e, 0.2);
+    CHECK(br_wake(e) <= 0.2, "a gliding camera needs frames");
+    shoot(e, v, 0.7, px);
+    br_camera mid = br_view_get_camera(e, v);
+    CHECK(mid.position.x > 0.1f && mid.position.x < 1.9f, "half way through the glide: x %f", mid.position.x);
+    shoot(e, v, 1.3, px);
+    br_camera end = br_view_get_camera(e, v);
+    CHECK(fabsf(end.position.x - 2) < 1e-4f, "the glide ends where it was sent: x %f", end.position.x);
+    // flat shading: every triangle one normal
+    br_v3 tp[4] = {{0, 0, 0}, {1, 0, 0}, {0.5f, 1, 0.5f}, {0.5f, 0, 1}};
+    uint32_t ti[12] = {0, 2, 1, 1, 2, 3, 3, 2, 0, 0, 1, 3};
+    br_mesh flat = br_mesh_make(e, &(br_meshdata){.positions = tp, .nvertices = 4, .indices = ti, .nindices = 12, .flags = BR_MESH_FLAT});
+    CHECK(flat.id != 0, "a flat-shaded mesh is made");
+    br_node_make(e, &(br_nodedesc){.mesh = flat, .position = {2, -1, 0}});
+    // render scale, MSAA 2 and 8, ACES, br_touch: each draws, without diagnostics
+    int before = ndiag;
+    br_viewdesc opts[4] = {{.width = W, .height = H, .scale = 0.5f, .features = BR_SKY},
+                           {.width = W, .height = H, .msaa = 2},
+                           {.width = W, .height = H, .msaa = 8, .tonemap = BR_TONE_ACES, .features = BR_HDR},
+                           {.width = W, .height = H, .features = BR_SHADOWS | BR_REFINE, .refine_frames = 2}};
+    for (int k = 0; k < 4; k++) {
+        br_view_set(e, v, &opts[k]);
+        br_update(e, 2 + k);
+        CHECK(br_draw(e, v) == 1, "option set %d draws", k);
+    }
+    br_update(e, 7);
+    while (br_draw(e, v)) br_update(e, 7);   // refinement done
+    br_touch(e);
+    br_update(e, 7);
+    CHECK(br_draw(e, v) == 1, "br_touch draws again");
+    CHECK(ndiag == before, "no diagnostics from the options");
+    #undef PX
+    br_freechain(&a);
+}
+
 static void test_scenes(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -530,6 +636,8 @@ int main(int argc, char **argv)
     test_extensions();
     test_spot_shadow();
     test_env_image();
+    test_to_framebuffer();
+    test_options();
     test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);
