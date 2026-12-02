@@ -400,6 +400,29 @@ static void test_options(void)
     br_freechain(&a);
 }
 
+// Grading (1.1): lit pixels change, display colors do not.
+static void test_grading(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    br_node_make(e, &(br_nodedesc){.mesh = br_sphere(e, 1, 48), .mat = sc_mat(e, 0xd04020, 0, 0.5f)});
+    br_matdesc u = {.flags = BR_MAT_UNLIT, .color = br_rgb(0x30c060)};
+    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 0.6f, 0.6f), .mat = br_mat_make(e, &u), .position = {2, 0, 0},
+                                    .rotation = br_axis_angle((br_v3){1, 0, 0}, 1.5707963f)});
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.6f, -0.7f}, .intensity = 3});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .grade_saturation = -1, .vignette = 1,
+                                              .background = br_rgb(0x808080)});
+    br_view_set_camera(e, v, &(br_camera){.position = {1, 0, 6}, .target = {1, 0, 0}}, 0);
+    shoot(e, v, 0, px);
+    br_v3 sp = br_project(e, v, (br_v3){0, 0, 1}), up = br_project(e, v, (br_v3){2, 0, 0});
+    uint8_t const *q = px + ((int)sp.y * W + (int)sp.x) * 4, *r = px + ((int)up.y * W + (int)up.x) * 4;
+    uint8_t const *corner = px + (2 * W + 2) * 4;
+    CHECK(abs(q[0] - q[1]) <= 2 && abs(q[1] - q[2]) <= 2, "saturation -1 makes a red sphere grey: %d %d %d", q[0], q[1], q[2]);
+    CHECK(abs(r[0] - 0x30) <= 1 && abs(r[1] - 0xc0) <= 1 && abs(r[2] - 0x60) <= 1, "display colors are not graded: %02x%02x%02x", r[0], r[1], r[2]);
+    CHECK(corner[0] == 0x80, "the background is a display color, not vignetted: %d", corner[0]);
+    br_freechain(&a);
+}
+
 static void test_scenes(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -638,6 +661,7 @@ int main(int argc, char **argv)
     test_env_image();
     test_to_framebuffer();
     test_options();
+    test_grading();
     test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);

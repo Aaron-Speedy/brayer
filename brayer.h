@@ -160,9 +160,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 0
+#define BRAYER_VERSION_MINOR 1
 #define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.0.0"
+#define BRAYER_VERSION "1.1.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -665,10 +665,24 @@ typedef struct {
     // instead of the view's own texture.
     int32_t  to_framebuffer;
     uint32_t framebuffer;
+    // Color grading (since 1.1), after tone mapping, on lit pixels only
+    // (display colors stay exact); any of these implies BR_HDR. Zero
+    // leaves the picture unchanged.
+    br_v3    grade_gain;       // white balance: a multiplier per channel ((0,0,0): none)
+    float    grade_saturation; // added to 1: -1 grey, 0.2 richer
+    float    grade_contrast;   // added to 1, about the middle of the display range
+    float    vignette;         // darkening toward the corners, 0 to 1
 } br_viewdesc;
 br_view  br_view_make(br_engine *, br_viewdesc const *);
 void     br_view_set(br_engine *, br_view, br_viewdesc const *);
 void     br_view_drop(br_engine *, br_view);
+// The camera follows a path (since 1.1): through keys[0..n), key i reached
+// times[i] seconds after start (times increasing), positions and targets on
+// Catmull-Rom curves, fov and ortho linearly; looping if asked. The engine
+// moves the camera every frame (br_wake knows); br_view_set_camera ends
+// the path. The keys are copied.
+void     br_view_camera_path(br_engine *, br_view, br_camera const *keys, float const *times, int32_t n,
+                             double start, int32_t loop);
 // Sets the camera; over glide seconds (eased), or at once with 0.
 void     br_view_set_camera(br_engine *, br_view, br_camera const *, float glide);
 br_camera br_view_get_camera(br_engine *, br_view);   // as shown now
@@ -1618,6 +1632,10 @@ struct br__view {
     int32_t         refine;         // refinement frames done (0: none)
     br_hookfn       hook[BR_NHOOKS];
     void           *hookctx[BR_NHOOKS];
+    br_camera      *path;           // camera path keys (engine heap), or null
+    float          *path_t;
+    int32_t         path_n, path_loop;
+    double          path_t0;
     br_stats        st;
     struct br__vgl *g;
 };
@@ -3285,7 +3303,7 @@ double br_wake(br_engine *e)
     for (int32_t i = 1; i <= e->views.hi; i++) {
         if (!(e->views.gen[i] & 1)) continue;
         br__view *v = e->viewv[i];
-        if (!v->ever || v->drawn_version != e->version || v->glide > 0) return e->now;
+        if (!v->ever || v->drawn_version != e->version || v->glide > 0 || v->path) return e->now;
         if (memcmp(&v->drawn_cam, &v->cam, sizeof v->cam)) return e->now;
         int32_t rf = v->d.refine_frames > 0 ? v->d.refine_frames : 16;
         if ((v->d.features & BR_REFINE) && v->refine < rf) return e->now;
@@ -3482,18 +3500,62 @@ void br_view_set(br_engine *e, br_view vh, br_viewdesc const *d)
     v->refine = 0;
 }
 
+static void br__path_free(br_engine *e, br__view *v);
+
 void br_view_drop(br_engine *e, br_view vh)
 {
     int32_t s = br__res(e, &e->views, vh.id, "br_view_drop: stale view");
     if (s < 0) return;
     br__gl_view_free(e, e->viewv[s]);
+    br__path_free(e, e->viewv[s]);
     br__pool_give(&e->views, s);
+}
+
+static void br__path_free(br_engine *e, br__view *v)
+{
+    if (!v->path) return;
+    br__heap_free(&e->heap, v->path, (iz)v->path_n * (iz)sizeof(br_camera));
+    br__heap_free(&e->heap, v->path_t, (iz)v->path_n * 4);
+    v->path = 0;
+    v->path_t = 0;
+    v->path_n = 0;
+}
+
+void br_view_camera_path(br_engine *e, br_view vh, br_camera const *keys, float const *times, int32_t n, double start, int32_t loop)
+{
+    br__view *v = br__viewp(e, vh);
+    if (!v) return;
+    if (!keys || !times || n < 2 || n > 4096) {
+        br__diag(e, BR_D_ARG, "br_view_camera_path: needs 2 to 4096 keys and their times");
+        return;
+    }
+    for (int32_t i = 1; i < n; i++)
+        if (!(times[i] > times[i - 1])) {
+            br__diag(e, BR_D_ARG, "br_view_camera_path: times must increase");
+            return;
+        }
+    br__path_free(e, v);
+    v->path = (br_camera *)br__heap_alloc(e->arena, &e->heap, (iz)n * (iz)sizeof(br_camera));
+    v->path_t = (float *)br__heap_alloc(e->arena, &e->heap, (iz)n * 4);
+    if (!v->path || !v->path_t) {
+        br__diag(e, BR_D_OOM, "br_view_camera_path: no room for the keys");
+        v->path = 0;
+        v->path_t = 0;
+        return;
+    }
+    for (int32_t i = 0; i < n; i++) v->path[i] = br__cam_fill(keys[i]);
+    memcpy(v->path_t, times, (size_t)n * 4);
+    v->path_n = n;
+    v->path_loop = loop != 0;
+    v->path_t0 = start;
+    v->glide = 0;
 }
 
 void br_view_set_camera(br_engine *e, br_view vh, br_camera const *c, float glide)
 {
     br__view *v = br__viewp(e, vh);
     if (!v || !c) return;
+    br__path_free(e, v);
     br_camera n = br__cam_fill(*c);
     if (glide > 0 && v->ever) {
         v->cam_from = v->cam;
@@ -3567,8 +3629,52 @@ static br_camera br__cam_mix(br_camera a, br_camera b, float s)
     return c;
 }
 
+static br_v3 br__catmull(br_v3 p0, br_v3 p1, br_v3 p2, br_v3 p3, float t)
+{
+    float t2 = t * t, t3 = t2 * t;
+    br_v3 r;
+    r.x = 0.5f * (2 * p1.x + (p2.x - p0.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (3 * p1.x - p0.x - 3 * p2.x + p3.x) * t3);
+    r.y = 0.5f * (2 * p1.y + (p2.y - p0.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (3 * p1.y - p0.y - 3 * p2.y + p3.y) * t3);
+    r.z = 0.5f * (2 * p1.z + (p2.z - p0.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (3 * p1.z - p0.z - 3 * p2.z + p3.z) * t3);
+    return r;
+}
+
+// The camera on its path at the engine's time; the path ends (and the last
+// key holds) after the last key unless it loops.
+static void br__path_step(br_engine *e, br__view *v)
+{
+    int32_t n = v->path_n;
+    float const *T = v->path_t;
+    double tt = e->now - v->path_t0;
+    float len = T[n - 1] - T[0];
+    if (v->path_loop && len > 0) {
+        tt = fmod(tt, (double)len);
+        if (tt < 0) tt += len;
+    }
+    float t = T[0] + (float)tt;
+    if (!v->path_loop && t >= T[n - 1]) {
+        v->cam = v->path[n - 1];
+        br__path_free(e, v);
+        return;
+    }
+    if (t <= T[0]) { v->cam = v->path[0]; return; }
+    int32_t i = 0;
+    while (i < n - 2 && t >= T[i + 1]) i++;
+    float s = (t - T[i]) / (T[i + 1] - T[i]);
+    br_camera const *K = v->path;
+    int32_t a = v->path_loop ? (i + n - 2) % (n - 1) : BR__MAX(i - 1, 0);   // a loop's first and last keys are one place
+    int32_t d = v->path_loop ? (i + 2) % (n - 1) : BR__MIN(i + 2, n - 1);
+    br_camera c = K[i + 1];
+    c.position = br__catmull(K[a].position, K[i].position, K[i + 1].position, K[d].position, s);
+    c.target = br__catmull(K[a].target, K[i].target, K[i + 1].target, K[d].target, s);
+    c.fov = K[i].fov + (K[i + 1].fov - K[i].fov) * s;
+    c.ortho = K[i].ortho + (K[i + 1].ortho - K[i].ortho) * s;
+    v->cam = c;
+}
+
 static void br__cam_step(br_engine *e, br__view *v)
 {
+    if (v->path) { br__path_step(e, v); return; }
     if (v->glide <= 0) return;
     float s = (float)((e->now - v->glide_t0) / v->glide);
     if (s >= 1) {
@@ -4049,6 +4155,8 @@ static char const *const br__glsl_common_glsl[] = {
     "    vec4 u_outline_p;    // width px, -, -, -\n"
     "    vec4 u_fwd;          // camera forward, -\n"
     "    vec4 u_bloom;        // strength, -, -, -\n"
+    "    vec4 u_grade;        // saturation, contrast, vignette, -\n"
+    "    vec4 u_gain;         // white balance multipliers\n"
     "};\n"
     "\n"
     "struct BrInst { vec4 r0, r1, r2; uvec4 m; };            // m: mat, flags, tint\n"
@@ -4090,9 +4198,9 @@ static char const *const br__glsl_common_glsl[] = {
     "    float peak = max(c.r, max(c.g, c.b));\n"
     "    const float start = 0.8 - 0.04, desat = 0.15;\n"
     "    if (peak < start) return c;\n"
-    "    const float d = 1.0 - start;\n"
+    "    const float d = 1.0 - start;\n",
     "    float np = 1.0 - d * d / (peak + d - start);\n"
-    "    c *= np / peak;\n",
+    "    c *= np / peak;\n"
     "    float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0);\n"
     "    return mix(c, vec3(np), g);\n"
     "}\n"
@@ -4865,6 +4973,7 @@ static char const *const br__glsl_post_frag[] = {
     "    // alpha: how much of the sample is lit (tone mapped) rather than a\n"
     "    // display color (unlit things, lines, the background), shown as given\n"
     "    vec3 c;\n"
+    "    float lit = 0.0;\n"
     "    if (u_samples > 1) {\n"
     "        // the resolve after tone mapping: edges between bright and dark\n"
     "        // average as they will be seen, not as light\n"
@@ -4873,11 +4982,27 @@ static char const *const br__glsl_post_frag[] = {
     "        for (int i = 0; i < u_samples; i++) {\n"
     "            vec4 h = texelFetch(br_ms, t, i);\n"
     "            c += mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));\n"
+    "            lit += clamp(h.a, 0.0, 1.0);\n"
     "        }\n"
     "        c /= float(u_samples);\n"
+    "        lit /= float(u_samples);\n"
     "    } else {\n"
     "        vec4 h = textureLod(br_hdr, v_uv, 0.0);\n"
     "        c = mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));\n"
+    "        lit = clamp(h.a, 0.0, 1.0);\n"
+    "    }\n"
+    "    // grading, on the lit part of the pixel: white balance, saturation,\n"
+    "    // contrast about the middle of the display range, vignette\n"
+    "    if (lit > 0.0) {\n"
+    "        vec3 g = c * u_gain.rgb;\n"
+    "        float y = dot(g, vec3(0.2126, 0.7152, 0.0722));\n"
+    "        g = max(mix(vec3(y), g, u_grade.x), 0.0);\n"
+    "        vec3 e = br_linear_to_srgb(g);\n"
+    "        e = clamp((e - 0.5) * u_grade.y + 0.5, 0.0, 1.0);\n"
+    "        g = br_srgb_to_linear(e);\n"
+    "        vec2 q = v_uv * 2.0 - 1.0;\n"
+    "        g *= 1.0 - u_grade.z * smoothstep(0.35, 1.45, dot(q, q));\n"
+    "        c = mix(c, g, lit);\n"
     "    }\n"
     "    if (u_has_outline != 0) {\n"
     "        vec2 px = u_viewport.zw;\n"
@@ -4888,7 +5013,7 @@ static char const *const br__glsl_post_frag[] = {
     "        float best = 0.0, cov = 0.0;\n"
     "        const int N = 12;\n"
     "        float any4 = abs(textureLod(br_mask, v_uv + vec2(w, 0.0) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, 0.0) * px, 0.0).r - m0)\n"
-    "                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)\n"
+    "                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)\n",
     "                   + abs(textureLod(br_mask, v_uv + vec2(w, w) * 0.7 * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, w) * 0.7 * px, 0.0).r - m0);\n"
     "        for (int i = 0; i < N && any4 > 0.0; i++) {\n"
     "            float a = float(i) * 6.2831853 / float(N);\n"
@@ -4902,7 +5027,7 @@ static char const *const br__glsl_post_frag[] = {
     "            c = mix(c, oc.rgb, oc.a * clamp(cov / 3.0, 0.0, 1.0));\n"
     "        }\n"
     "        if (m0 > 0.1) {\n"
-    "            int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;\n",
+    "            int g = clamp(int(m0 * 3.0 + 0.5), 1, 3) - 1;\n"
     "            c = mix(c, u_outline[g].rgb, 0.08);\n"
     "        }\n"
     "    }\n"
@@ -5584,6 +5709,9 @@ static uint32_t br__feat(br__view *v)
     uint32_t f = v->d.features;
     if (f & (BR_BLOOM | BR_AO | BR_OUTLINE | BR_REFINE)) f |= BR_HDR;
     if (v->d.scale > 0 && v->d.scale != 1) f |= BR_HDR;
+    if (v->d.grade_gain.x != 0 || v->d.grade_gain.y != 0 || v->d.grade_gain.z != 0 || v->d.grade_saturation != 0 ||
+        v->d.grade_contrast != 0 || v->d.vignette != 0)
+        f |= BR_HDR;
     return f;
 }
 
@@ -5923,7 +6051,7 @@ typedef struct {
     float shadow[4][16];
     float eye[4], sun_dir[4], sun_color[4], viewport[4], cluster[4], cluster2[4], splits[4], shadowp[4], texel[4];
     float env[4], fog[4], fog_color[4], sh[9][4], sky_zen[4], sky_hor[4], sky_gnd[4], misc[4], jitter[4];
-    float grid[4], grid_color[4], outline[3][4], outline_p[4], fwd[4], bloom[4];
+    float grid[4], grid_color[4], outline[3][4], outline_p[4], fwd[4], bloom[4], grade[4], gain[4];
 } br__ubo;
 
 enum { BR__CX = 16, BR__CY = 9, BR__CZ = 24 };
@@ -6645,6 +6773,12 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     }
     u->outline_p[0] = v->d.outline_width > 0 ? v->d.outline_width : 2;
     u->bloom[0] = v->d.bloom > 0 ? v->d.bloom : 0.04f;
+    u->grade[0] = 1 + v->d.grade_saturation;
+    u->grade[1] = 1 + v->d.grade_contrast;
+    u->grade[2] = BR__CLAMP(v->d.vignette, 0.0f, 1.0f);
+    br_v3 gg = v->d.grade_gain;
+    b32 gain = gg.x != 0 || gg.y != 0 || gg.z != 0;
+    u->gain[0] = gain ? gg.x : 1; u->gain[1] = gain ? gg.y : 1; u->gain[2] = gain ? gg.z : 1;
     u->bloom[1] = g->nbloom > 0 ? 1.0f / (float)g->nbloom : 1;
     br__fill_sky(e, u);
     // the lights

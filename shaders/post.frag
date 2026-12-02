@@ -19,6 +19,7 @@ void main()
     // alpha: how much of the sample is lit (tone mapped) rather than a
     // display color (unlit things, lines, the background), shown as given
     vec3 c;
+    float lit = 0.0;
     if (u_samples > 1) {
         // the resolve after tone mapping: edges between bright and dark
         // average as they will be seen, not as light
@@ -27,11 +28,27 @@ void main()
         for (int i = 0; i < u_samples; i++) {
             vec4 h = texelFetch(br_ms, t, i);
             c += mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));
+            lit += clamp(h.a, 0.0, 1.0);
         }
         c /= float(u_samples);
+        lit /= float(u_samples);
     } else {
         vec4 h = textureLod(br_hdr, v_uv, 0.0);
         c = mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));
+        lit = clamp(h.a, 0.0, 1.0);
+    }
+    // grading, on the lit part of the pixel: white balance, saturation,
+    // contrast about the middle of the display range, vignette
+    if (lit > 0.0) {
+        vec3 g = c * u_gain.rgb;
+        float y = dot(g, vec3(0.2126, 0.7152, 0.0722));
+        g = max(mix(vec3(y), g, u_grade.x), 0.0);
+        vec3 e = br_linear_to_srgb(g);
+        e = clamp((e - 0.5) * u_grade.y + 0.5, 0.0, 1.0);
+        g = br_srgb_to_linear(e);
+        vec2 q = v_uv * 2.0 - 1.0;
+        g *= 1.0 - u_grade.z * smoothstep(0.35, 1.45, dot(q, q));
+        c = mix(c, g, lit);
     }
     if (u_has_outline != 0) {
         vec2 px = u_viewport.zw;

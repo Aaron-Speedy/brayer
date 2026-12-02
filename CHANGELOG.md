@@ -3,6 +3,18 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.1.0
+
+Added (compatible with 1.0):
+
+- Color grading in `br_viewdesc`: `grade_gain` (white balance),
+  `grade_saturation`, `grade_contrast`, `vignette`. Applied after tone
+  mapping to lit pixels only; display colors stay exact. Zero leaves the
+  picture unchanged; any non-zero value implies `BR_HDR`.
+- `br_view_camera_path`: the camera follows Catmull-Rom curves through
+  keys, optionally looping; the engine animates it and `br_wake` knows.
+- `examples/`: demo programs and a launcher (see the README).
+
 ## 1.0.0
 
 The first release.

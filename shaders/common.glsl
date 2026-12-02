@@ -26,6 +26,8 @@ layout(std140, binding = 0) uniform BrFrame {
     vec4 u_outline_p;    // width px, -, -, -
     vec4 u_fwd;          // camera forward, -
     vec4 u_bloom;        // strength, -, -, -
+    vec4 u_grade;        // saturation, contrast, vignette, -
+    vec4 u_gain;         // white balance multipliers
 };
 
 struct BrInst { vec4 r0, r1, r2; uvec4 m; };            // m: mat, flags, tint

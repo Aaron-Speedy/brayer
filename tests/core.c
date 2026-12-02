@@ -154,6 +154,40 @@ static void test_tree(void)
     br_freechain(&a);
 }
 
+// Camera paths (1.1): through the keys, looping, waking the host while on
+// the path, ending on the last key.
+static void test_camera_path(void)
+{
+    br_arena a = br_newarena(1 << 20);
+    br_engine *e = mk(&a, 0);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = 100, .height = 100});
+    br_camera k[4] = {{.position = {0, 1, 5}}, {.position = {5, 1, 0}}, {.position = {0, 1, -5}}, {.position = {-5, 1, 0}}};
+    float t[4] = {0, 1, 2, 3};
+    br_view_camera_path(e, v, k, t, 4, 10, 0);
+    br_update(e, 11);
+    br_draw(e, v);
+    br_camera c = br_view_get_camera(e, v);
+    CHECK(near(c.position.x, 5) < 1e-4f && near(c.position.z, 0) < 1e-4f, "on key 1 at its time: %f %f", c.position.x, c.position.z);
+    br_update(e, 11.5);
+    CHECK(br_wake(e) <= 11.5, "a camera path keeps the host drawing");
+    br_draw(e, v);
+    c = br_view_get_camera(e, v);
+    CHECK(c.position.x > 0 && c.position.z < 0, "between keys 1 and 2: %f %f", c.position.x, c.position.z);
+    br_update(e, 20);
+    br_draw(e, v);
+    c = br_view_get_camera(e, v);
+    CHECK(near(c.position.x, -5) < 1e-4f, "the path ends on its last key");
+    br_update(e, 21);
+    br_draw(e, v);
+    CHECK(br_wake(e) > 1e300, "an ended path asks for no frames");
+    br_view_camera_path(e, v, k, t, 4, 30, 1);
+    br_update(e, 30 + 3 + 1);   // a loop of 3 s: one second in
+    br_draw(e, v);
+    c = br_view_get_camera(e, v);
+    CHECK(near(c.position.x, 5) < 1e-4f, "a looping path comes round: %f", c.position.x);
+    br_freechain(&a);
+}
+
 static void test_pick(void)
 {
     br_arena a = br_newarena(1 << 20);
@@ -303,6 +337,7 @@ int main(void)
 {
     test_motion();
     test_tree();
+    test_camera_path();
     test_pick();
     test_limits();
     test_churn();
