@@ -13,12 +13,16 @@ here = os.path.dirname(os.path.abspath(__file__))
 assets = os.path.join(here, 'assets')
 third = os.path.join(here, 'third_party')
 
+# 4k: each is also the visible background (BR_SKY), drawn at the picture's
+# own resolution: 4096 / 2pi = 652 texels a radian, against 935 pixels a
+# radian on a 1080p screen at a 60 degree field (2k would be 326). On the
+# GPU each takes 85 MiB with its mips while it is the environment.
 HDRIS = [   # (name, resolution)
-    ('spruit_sunrise', '2k'),            # still life: golden hour
-    ('kiara_1_dawn', '2k'),              # still life: alternative light
-    ('photo_studio_loft_hall', '2k'),    # showroom
-    ('golden_bay', '2k'),                # night alley
-    ('industrial_workshop_foundry', '1k'),   # plant
+    ('spruit_sunrise', '4k'),            # still life: golden hour
+    ('kiara_1_dawn', '4k'),              # still life: alternative light
+    ('photo_studio_loft_hall', '4k'),    # showroom
+    ('golden_bay', '4k'),                # night alley
+    ('industrial_workshop_foundry', '4k'),   # plant
 ]
 MODELS = [  # glTF, 1k textures
     # still life
@@ -64,7 +68,12 @@ def main():
     print('HDRIs (Poly Haven, CC0)')
     for name, res in HDRIS:
         f = files(name)
-        get(f['hdri'][res]['hdr']['url'], os.path.join(assets, 'hdri', name + '.hdr'))
+        path = os.path.join(assets, 'hdri', name + '.hdr')
+        mark = path + '.res'   # the resolution fetched: a change fetches again
+        if not os.path.exists(mark) or open(mark).read().strip() != res:
+            if os.path.exists(path): os.remove(path)
+        get(f['hdri'][res]['hdr']['url'], path)
+        with open(mark, 'w') as m: m.write(res + '\n')
     print('models (Poly Haven, CC0)')
     for name in MODELS:
         f = files(name)

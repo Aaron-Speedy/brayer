@@ -601,6 +601,11 @@ void     br_light_drop(br_engine *, br_light);
 // ground colors, with the sun's glow), a uniform color, or an
 // equirectangular HDR picture (linear RGB floats). It lights every lit
 // surface (diffuse and reflections) and, with BR_SKY, is the background.
+// A picture stays on the GPU at its own resolution, with mips (8 bytes a
+// texel plus a third), and the background is drawn from it: for a sharp
+// sky, give it about as many texels a radian as the screen has pixels a
+// radian (width / 2pi against height / (2 tan(fov / 2))); 4096 wide is
+// 652, a 1080p screen at a 60 degree field is 935.
 enum { BR_ENV_SKY, BR_ENV_COLOR, BR_ENV_IMAGE };
 typedef struct {
     int32_t      kind;
@@ -4435,7 +4440,10 @@ static char const *const br__glsl_env_comp[] = {
     "            float cr = cos(u_rot), sr = sin(u_rot);\n"
     "            vec3 r = vec3(cr * N.x + sr * N.z, N.y, -sr * N.x + cr * N.z);\n"
     "            vec2 uv = vec2(0.5 + atan(r.x, -r.z) / 6.2831853, acos(clamp(r.y, -1.0, 1.0)) / 3.14159265);\n"
-    "            c = textureLod(br_equirect, uv, 0.0).rgb * u_intensity;\n"
+    "            // at the cube's density (a face spans a quarter of the width):\n"
+    "            // a large picture is averaged, not point sampled\n"
+    "            float lod = max(log2(float(textureSize(br_equirect, 0).x) / (4.0 * float(u_size))), 0.0);\n"
+    "            c = textureLod(br_equirect, uv, lod).rgb * u_intensity;\n"
     "        } else {\n"
     "            c = br_sky_radiance(N, false);\n"
     "        }\n"
@@ -4454,11 +4462,11 @@ static char const *const br__glsl_env_comp[] = {
     "        float ct = sqrt((1.0 - x.y) / (1.0 + (a * a - 1.0) * x.y)), st = sqrt(1.0 - ct * ct);\n"
     "        vec3 H = T * (st * cos(ph)) + B * (st * sin(ph)) + N * ct;\n"
     "        vec3 L = 2.0 * dot(N, H) * H - N;\n"
-    "        float NoL = dot(N, L);\n"
+    "        float NoL = dot(N, L);\n",
     "        if (NoL <= 0.0) continue;\n"
     "        float NoH = ct;\n"
     "        float D = br_D_GGX(NoH, a);\n"
-    "        float pdf = D / 4.0 + 1e-6;   // NoH / (4 VoH) with V = N\n",
+    "        float pdf = D / 4.0 + 1e-6;   // NoH / (4 VoH) with V = N\n"
     "        float sa = 1.0 / (float(NS) * pdf), sp = 4.0 * 3.14159265 / (6.0 * u_srcsize * u_srcsize);\n"
     "        float lod = a == 0.0 ? 0.0 : max(0.5 * log2(sa / sp) + 1.0, 0.0);\n"
     "        s += textureLod(br_srccube, L, lod).rgb * NoL;\n"
@@ -5095,18 +5103,61 @@ static char const *const br__glsl_post_frag[] = {
     0};
 static char const *const br__glsl_sky_frag[] = {
     "// The environment as background, where nothing was drawn (depth 0).\n"
+    "//\n"
+    "// A picture environment is drawn from the picture itself, at its own\n"
+    "// resolution: the cube that lights surfaces is small (128 a face, about 81\n"
+    "// texels a radian), while a 1080p view at a 60 degree field sees about\n"
+    "// 935 pixels a radian. Magnified, it is read bicubic (Catmull-Rom, five\n"
+    "// bilinear taps, clamped to the taps so that the sun cannot ring);\n"
+    "// minified, through its mips at the footprint's level.\n"
     "in vec2 v_uv;\n"
     "layout(location = 0) out vec4 o_color;\n"
-    "layout(binding = 1) uniform samplerCube br_envspec;\n"
-    "uniform int u_image;   // 1: the environment is a picture (level 0 of the cube)\n"
+    "layout(binding = 6) uniform sampler2D br_equirect;\n"
+    "uniform int u_image;   // 1: the environment is a picture\n"
+    "uniform float u_rot;\n"
+    "uniform float u_intensity;\n"
+    "\n"
+    "vec3 br_bicubic(vec2 uv, vec2 size)\n"
+    "{\n"
+    "    vec2 sp = uv * size, tp = floor(sp - 0.5) + 0.5, f = sp - tp;\n"
+    "    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));\n"
+    "    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);\n"
+    "    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));\n"
+    "    vec2 w3 = f * f * (-0.5 + 0.5 * f);\n"
+    "    vec2 w12 = w1 + w2;\n"
+    "    vec2 t0 = (tp - 1.0) / size, t3 = (tp + 2.0) / size, t12 = (tp + w2 / w12) / size;\n"
+    "    vec3 a = textureLod(br_equirect, vec2(t12.x, t0.y), 0.0).rgb;\n"
+    "    vec3 b = textureLod(br_equirect, vec2(t0.x, t12.y), 0.0).rgb;\n"
+    "    vec3 c = textureLod(br_equirect, t12, 0.0).rgb;\n"
+    "    vec3 d = textureLod(br_equirect, vec2(t3.x, t12.y), 0.0).rgb;\n"
+    "    vec3 e = textureLod(br_equirect, vec2(t12.x, t3.y), 0.0).rgb;\n"
+    "    float wa = w12.x * w0.y, wb = w0.x * w12.y, wc = w12.x * w12.y, wd = w3.x * w12.y, we = w12.x * w3.y;\n"
+    "    vec3 r = (a * wa + b * wb + c * wc + d * wd + e * we) / (wa + wb + wc + wd + we);\n"
+    "    return clamp(r, min(min(a, b), min(min(c, d), e)), max(max(a, b), max(max(c, d), e)));\n"
+    "}\n"
     "\n"
     "void main()\n"
     "{\n"
     "    vec4 p = u_ivp * vec4(v_uv * 2.0 - 1.0, 0.5, 1.0);\n"
     "    vec4 q = u_ivp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);\n"
     "    vec3 d = normalize(p.xyz / p.w - q.xyz / q.w);\n"
-    "    vec3 c = u_image != 0 ? textureLod(br_envspec, d, 0.0).rgb + br_sky_radiance(d, true) - br_sky_radiance(d, false)\n"
-    "                          : br_sky_radiance(d, true);\n"
+    "    vec3 c;\n"
+    "    if (u_image != 0) {\n"
+    "        // brayer's equirect mapping, as the environment bake\n"
+    "        float cr = cos(u_rot), sr = sin(u_rot);\n"
+    "        vec3 r = vec3(cr * d.x + sr * d.z, d.y, -sr * d.x + cr * d.z);\n"
+    "        vec2 uv = vec2(0.5 + atan(r.x, -r.z) / 6.2831853, acos(clamp(r.y, -1.0, 1.0)) / 3.14159265);\n"
+    "        // the footprint, with u taken the short way round the seam\n"
+    "        vec2 dx = dFdx(uv), dy = dFdy(uv);\n"
+    "        dx.x -= round(dx.x);\n"
+    "        dy.x -= round(dy.x);\n"
+    "        vec2 size = vec2(textureSize(br_equirect, 0));\n"
+    "        float texels = max(length(dx * size), length(dy * size));\n"
+    "        c = texels < 1.0 ? br_bicubic(uv, size) : textureGrad(br_equirect, uv, dx, dy).rgb;\n"
+    "        c = c * u_intensity + br_sky_radiance(d, true) - br_sky_radiance(d, false);\n"
+    "    } else {\n"
+    "        c = br_sky_radiance(d, true);\n"
+    "    }\n"
     "    if (u_misc.y > 0.0) c = br_tonemap(c);\n"
     "    o_color = vec4(c, 1.0);\n"
     "}\n"
@@ -6462,14 +6513,24 @@ static void br__bake_env(br_engine *e)
     if (!pe) { e->env_dirty = 0; return; }
     b32 image = e->env.kind == BR_ENV_IMAGE && e->env.pixels;   // (only while br_env_set runs)
     if (image) {
+        // the picture at its own resolution, with mips: the bake reads it
+        // at the cube's density, the background (BR_SKY) at the screen's.
+        // RGBA, since RGB16F need not be renderable and mips are made by
+        // rendering; 8 bytes a texel and a third more for the mips (a 4k
+        // by 2k picture: 85 MiB)
+        int32_t lv = 1;
+        while ((e->env.width >> lv) > 0 && (e->env.height >> lv) > 0) lv++;
+        iz bytes = (iz)e->env.width * e->env.height * 8 * 4 / 3;
         if (g->envimg && (g->envimg_w != e->env.width || g->envimg_h != e->env.height)) {
             f->DeleteTextures(1, &g->envimg);
             g->envimg = 0;
+            g->bytes -= (iz)g->envimg_w * g->envimg_h * 8 * 4 / 3;
         }
         if (!g->envimg) {
             f->CreateTextures(BR__GL_TEXTURE_2D, 1, &g->envimg);
-            f->TextureStorage2D(g->envimg, 1, BR__GL_RGB16F, e->env.width, e->env.height);
-            f->TextureParameteri(g->envimg, BR__GL_TEXTURE_MIN_FILTER, BR__GL_LINEAR);
+            f->TextureStorage2D(g->envimg, lv, BR__GL_RGBA16F, e->env.width, e->env.height);
+            g->bytes += bytes;
+            f->TextureParameteri(g->envimg, BR__GL_TEXTURE_MIN_FILTER, BR__GL_LINEAR_MIPMAP_LINEAR);
             f->TextureParameteri(g->envimg, BR__GL_TEXTURE_MAG_FILTER, BR__GL_LINEAR);
             f->TextureParameteri(g->envimg, BR__GL_TEXTURE_WRAP_S, BR__GL_REPEAT);
             f->TextureParameteri(g->envimg, BR__GL_TEXTURE_WRAP_T, BR__GL_CLAMP_TO_EDGE);
@@ -6478,6 +6539,7 @@ static void br__bake_env(br_engine *e)
         }
         f->PixelStorei(BR__GL_UNPACK_ALIGNMENT, 4);
         f->TextureSubImage2D(g->envimg, 0, 0, 0, e->env.width, e->env.height, BR__GL_RGB, BR__GL_FLOAT, e->env.pixels);
+        f->GenerateTextureMipmap(g->envimg);
     }
     br__ubo u;
     memset(&u, 0, sizeof u);
@@ -7139,7 +7201,11 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     if (feat & BR_SKY) {
         unsigned ps = br__prog(e, BR__P_SKY, 0);
         if (ps) {
-            f->ProgramUniform1i(ps, br__loc(e, ps, "u_image"), e->env.kind == BR_ENV_IMAGE);
+            b32 img = e->env.kind == BR_ENV_IMAGE && G->envimg;
+            f->ProgramUniform1i(ps, br__loc(e, ps, "u_image"), img);
+            f->ProgramUniform1f(ps, br__loc(e, ps, "u_rot"), e->env.rotation);
+            f->ProgramUniform1f(ps, br__loc(e, ps, "u_intensity"), e->env.intensity > 0 ? e->env.intensity : 1);
+            f->BindTextureUnit(6, img ? G->envimg : G->dummy_ao);
             f->DepthFunc(BR__GL_GEQUAL);
             f->DepthMask(0);
             br__fullscreen(e, ps);

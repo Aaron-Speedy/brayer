@@ -133,6 +133,12 @@ from three samples to one); with a 2048 shadow map instead of 4096, 117
 ms became 49 ms. Still frames are refined afterwards, so the hero pictures
 cost nothing more to look at once the camera stops.
 
+**The picture background** (1.1) is drawn from the environment picture
+itself rather than the 128-texel lighting cube: on the Vega 3 it adds 0.8
+to 1.3 ms to the opaque pass at 1080p where the sky fills much of the
+screen (A/B on panel-shop-3: still life 23.6 to 24.8 ms, showroom 13.5 to
+14.3 ms), and 85 MiB of GPU memory for a 4096x2048 picture with mips.
+
 ## Image quality
 
 - **Against brute force**: `tests/render.c` integrates the same model

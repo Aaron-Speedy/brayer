@@ -45,7 +45,7 @@ for (;;) {
 ![A still life at sunrise, rendered by brayer](docs/gallery/stilllife.jpg)
 
 *The still life from `examples/stilllife.c`, rendered offscreen at 1920x1080
-([4K](docs/gallery/stilllife-4k.jpg)). On the Vega 3 it draws in 49 ms a
+([4K](docs/gallery/stilllife-4k.jpg)). On the Vega 3 it draws in about 50 ms a
 frame at 1080p while the camera moves, then refines the still picture.*
 
 ## Demos

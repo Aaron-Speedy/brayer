@@ -26,6 +26,15 @@ Faster (same pictures):
 
 Fixed:
 
+- The background of a picture environment (`BR_SKY` with `BR_ENV_IMAGE`)
+  was drawn from the 128-texel cube that lights surfaces: about 81 texels
+  a radian against roughly 1000 to 2300 pixels a radian on a 1080p screen,
+  so it was blurred into blocks. It is now drawn from the picture itself,
+  at its own resolution (bicubic when magnified, through mips when
+  minified, seamless at the wrap and the poles). The picture is kept with
+  mips: 8 bytes a texel plus a third (a 4096x2048 picture: 85 MiB; 2k:
+  21 MiB). The bake reads it at the cube's density, so a large picture's
+  lighting is averaged instead of point sampled.
 - Refinement: the first frame blended with whatever a new accumulation
   texture held, so a NaN left there by the driver (seen at some sizes)
   could take out a whole color channel for good. It now replaces it.

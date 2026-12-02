@@ -291,6 +291,28 @@ static void test_env_image(void)
            gnd[0], gnd[1], gnd[2], st[0], st[1], st[2], sb[0], sb[1], sb[2]);
     CHECK(sky[2] > sky[0] + 60 && gnd[0] > gnd[2] + 60, "the picture is the background");
     CHECK(st[2] > st[0] && sb[0] > sb[2], "the picture lights the sphere (blue from above, brown from below)");
+    // the background is the picture at its own resolution (1.1): bands 2
+    // texels tall in a 1024x512 picture are 0.7 degrees, 3.4 pixels here,
+    // which the 128-texel lighting cube (a texel a band) blurs to grey
+    static float bands[1024 * 512 * 3];
+    for (int y = 0; y < 512; y++)
+        for (int x = 0; x < 1024; x++)
+            for (int c = 0; c < 3; c++) bands[(y * 1024 + x) * 3 + c] = (y / 2) % 2 ? 0.9f : 0.1f;
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_IMAGE, .pixels = bands, .width = 1024, .height = 512});
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 0, 40}, .target = {0, 0, 50}, .fov = 1.0471976f}, 0);   // away from the sphere
+    shoot(e, v, 0, px);
+    float f = (H / 2) / tanf(0.5235988f);
+    int good = 0, n = 0;
+    for (int y = 4; y < H / 2 - 40; y++) {   // above the sphere: the sky, the column through the middle
+        float el = atanf(((float)H / 2 - (float)y - 0.5f) / f), t = (1.5707963f - el) / 3.14159265f * 512;
+        float edge = fabsf(t / 2 - floorf(t / 2 + 0.5f)) * 2;   // texels to the nearest band edge
+        if (edge < 0.5f) continue;
+        int want = ((int)(t / 2)) % 2 ? 243 : 89, got = px[(y * W + W / 2) * 4 + 1];
+        good += abs(got - want) < 40;
+        n++;
+    }
+    printf("  picture background: %d of %d pixels in the right band\n", good, n);
+    CHECK(n > 50 && good >= n * 9 / 10, "the background is sharp: %d of %d pixels in the right band", good, n);
     br_freechain(&a);
 }
 
