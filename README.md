@@ -126,7 +126,8 @@ A lean HMI view is `BR_SHADOWS | BR_GRID`. A product viewer is
 ## Building and testing
 
 The header needs C99, `<math.h>` and `<string.h>`; it compiles cleanly
-with `-std=c99 -pedantic -Wall -Wextra`. The hosted layer needs POSIX
+with `-std=c99 -pedantic -Wall -Wextra`. C++11 code can include the
+interface; compile the implementation as C. The hosted layer needs POSIX
 (`-D_POSIX_C_SOURCE=200809L`), pthreads, and `libEGL.so.1` at run time
 (loaded with `dlopen`; no link flags). Code that fills brayer's
 descriptors partly (as intended: zero is the default) should build with
