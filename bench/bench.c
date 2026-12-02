@@ -91,6 +91,7 @@ static void run(char const *name, int w, int h, int frames)
     double *cu = malloc(sizeof(double) * (size_t)frames), *cd = malloc(sizeof(double) * (size_t)frames);
     double *gp = malloc(sizeof(double) * (size_t)frames), *wall = malloc(sizeof(double) * (size_t)frames);
     int ng = 0;
+    double pc = 0, ps = 0, pu = 0;
     br_stats st = {0};
     double t = 0;
     for (int i = 0; i < frames + 30; i++) {
@@ -114,6 +115,7 @@ static void run(char const *name, int w, int h, int frames)
             cd[k] = (w2 - w1) * 1e3;
             wall[k] = (w3 - w0) * 1e3;
             if (st.gpu_total_ms > 0) gp[ng++] = st.gpu_total_ms;
+            pc += st.cpu_cull_ms; ps += st.cpu_shadow_ms; pu += st.cpu_submit_ms;
         }
     }
     br_stats last = st;
@@ -137,7 +139,7 @@ static void run(char const *name, int w, int h, int frames)
            e->ndrawable, last.drawn, (double)last.triangles / 1e6, last.commands, last.calls);
     printf("  frame (motion): cpu update %.3f/%.3f ms  cpu draw %.3f/%.3f ms  gpu %.2f/%.2f ms  wall %.2f/%.2f/%.2f ms (mean/p95[/max])\n",
            su.mean, su.p95, sd.mean, sd.p95, sg.mean, sg.p95, sw.mean, sw.p95, sw.max);
-    printf("  cpu draw (last): cull %.2f shadow lists %.2f submit %.2f of %.2f ms\n", last.cpu_cull_ms, last.cpu_shadow_ms, last.cpu_submit_ms, last.cpu_draw_ms);
+    printf("  cpu draw (mean): cull %.2f shadow lists %.2f submit %.2f of %.2f ms\n", pc / frames, ps / frames, pu / frames, sd.mean);
     printf("  gpu passes (last): shadow %.2f prepass %.2f ao %.2f opaque %.2f blend %.2f post %.2f ms; cascades drawn %d\n",
            last.gpu_ms[0], last.gpu_ms[1], last.gpu_ms[2], last.gpu_ms[3], last.gpu_ms[4], last.gpu_ms[5], last.shadow_cascades_drawn);
     printf("  idle: %.3f us per update+draw, %d frames drawn in %d (after %d settling frames); wake %s\n", idle_us, drew, idle_n,

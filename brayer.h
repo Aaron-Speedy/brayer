@@ -1323,6 +1323,17 @@ typedef struct {
 typedef struct br__view br__view;
 typedef struct br__gl br__gl;
 
+// A drawable node as culling sees it, packed and in drawable order, so
+// every culling loop streams through memory instead of gathering from
+// the node columns.
+enum { BR__DH_HIDDEN = 1, BR__DH_CASTER = 2, BR__DH_OUTLINE = 4, BR__DH_LINES = 8 };
+typedef struct br__dhot {
+    br_v3    lo, hi;
+    uint32_t slot, mver, layers;
+    uint16_t mesh, pipe;
+    uint8_t  bits, pad[3];
+} br__dhot;
+
 struct br_engine {
     br_arena  *arena;
     br_host    host;
@@ -1366,6 +1377,7 @@ struct br_engine {
     uint16_t  *pipe;                         // each node's pipeline (see br__pipe_of)
     uint8_t   *caster;                       // casts a shadow
     uint32_t  *mkey;                         // scratch for the Morton sort
+    struct br__dhot *dhot;                   // what culling reads, in drawable order
     uint8_t   *hidden;                       // effective (with ancestors)
     int32_t   *bfs;                          // scratch for the order
 
@@ -1585,6 +1597,7 @@ br_engine *br_new(br_arena *a, br_desc const *din, br_host const *host)
     e->pipe = BR__NEW(a, uint16_t, N);
     e->caster = BR__NEW(a, uint8_t, N);
     e->mkey = BR__NEW(a, uint32_t, N);
+    e->dhot = BR__NEW(a, br__dhot, N);
     int32_t M = e->d.max_motions;
     e->mo = BR__NEW(a, br__motion, M);
     e->mofree = BR__NEW(a, int32_t, M);
@@ -1592,7 +1605,7 @@ br_engine *br_new(br_arena *a, br_desc const *din, br_host const *host)
     e->keys = BR__NEW(a, float, e->d.max_keys);
     ok = ok && e->parent && e->child && e->sibling && e->pos && e->scl && e->rot && e->tint && e->world &&
          e->wlo && e->whi && e->mesh && e->mat && e->flags && e->layers && e->user && e->motion &&
-         e->dirty && e->wdirty && e->mver && e->hidden && e->order && e->bfs && e->ginst && e->drawable && e->dpos && e->blo && e->bhi && e->bdirty && e->pipe && e->caster && e->mkey && e->mo &&
+         e->dirty && e->wdirty && e->mver && e->hidden && e->order && e->bfs && e->ginst && e->drawable && e->dpos && e->blo && e->bhi && e->bdirty && e->pipe && e->caster && e->mkey && e->dhot && e->mo &&
          e->mofree && e->active && e->keys;
     ok = ok && br__pool_init(a, &e->meshes, e->d.max_meshes) && br__pool_init(a, &e->mats, e->d.max_materials) &&
          br__pool_init(a, &e->texs, e->d.max_textures * 4 + 1) && br__pool_init(a, &e->shaders, e->d.max_shaders) &&
@@ -2476,6 +2489,21 @@ static void br__node_class(br_engine *e, int32_t i)
                              !(m && (e->mats.gen[m] & 1) && (e->matv[m].d.flags & BR_MAT_NO_SHADOW)));
 }
 
+static void br__dhot_fill(br_engine *e, int32_t k)
+{
+    int32_t i = (int32_t)e->drawable[k];
+    br__dhot *h = &e->dhot[k];
+    h->lo = e->wlo[i];
+    h->hi = e->whi[i];
+    h->slot = (uint32_t)i;
+    h->mver = e->mver[i];
+    h->layers = e->layers[i];
+    h->mesh = (uint16_t)e->mesh[i];
+    h->pipe = e->pipe[i];
+    h->bits = (uint8_t)((e->hidden[i] ? BR__DH_HIDDEN : 0) | (e->caster[i] ? BR__DH_CASTER : 0) |
+                        ((e->flags[i] & BR_OUTLINE_MASK) ? BR__DH_OUTLINE : 0) | (e->meshv[e->mesh[i]].lines ? BR__DH_LINES : 0));
+}
+
 static void br__block_bounds(br_engine *e, int32_t b)
 {
     br_v3 lo = br__v3(1e30f, 1e30f, 1e30f), hi = br__v3(-1e30f, -1e30f, -1e30f);
@@ -2550,6 +2578,7 @@ static void br__drawables(br_engine *e)
         int32_t i = (int32_t)e->drawable[k];
         e->dpos[i] = k;
         br__node_class(e, i);
+        br__dhot_fill(e, k);
     }
     for (int32_t b = 0; b * 64 < n; b++) br__block_bounds(e, b);
     e->drawable_dirty = 0;
@@ -2607,6 +2636,7 @@ static void br__world_update(br_engine *e)
         if (i > e->ginst_hi) e->ginst_hi = i;
         if (ms && !e->drawable_dirty && e->dpos[i] < e->ndrawable && e->drawable[e->dpos[i]] == (uint32_t)i) {
             br__node_class(e, i);
+            br__dhot_fill(e, e->dpos[i]);
             e->bdirty[e->dpos[i] / 64] = 1;
         }
     }
@@ -5437,7 +5467,7 @@ static b32 br__targets(br_engine *e, br__view *v)
 
 // ---- Frame preparation (CPU) ------------------------------------------
 
-typedef struct { uint64_t key; uint32_t slot, pad; } br__ent;
+typedef struct { uint64_t key; uint32_t slot, mesh; } br__ent;
 
 // Sorts by key, 8 bits a pass, skipping passes where every key has the
 // same byte (most of them: pipelines and meshes are few).
@@ -5456,6 +5486,43 @@ static void br__sort(br__ent *a, br__ent *tmp, int32_t n)
         for (int32_t i = 0; i < n; i++) tmp[cnt[(a[i].key >> sh) & 255]++] = a[i];
         memcpy(a, tmp, (size_t)n * sizeof *a);
     }
+}
+
+// Orders entries whose keys are only (pipeline, mesh), as shadow and
+// outline lists are: a few distinct keys, so one counting pass through a
+// small hash of them and one scatter, instead of a radix sort. Falls back
+// to br__sort when there are too many distinct keys.
+static void br__group(br__ent *a, br__ent *tmp, int32_t n)
+{
+    enum { HB = 10, HN = 1 << HB };
+    uint64_t keys[HN];
+    int32_t cnt[HN], used[HN], nu = 0;
+    for (int32_t k = 0; k < HN; k++) cnt[k] = -1;
+    for (int32_t k = 0; k < n; k++) {
+        uint32_t h = (uint32_t)((a[k].key >> 32) * 2654435761u) >> (32 - HB);
+        while (cnt[h] >= 0 && keys[h] != a[k].key) h = (h + 1) & (HN - 1);
+        if (cnt[h] < 0) {
+            if (nu >= HN / 2) { br__sort(a, tmp, n); return; }
+            keys[h] = a[k].key;
+            cnt[h] = 0;
+            used[nu++] = (int32_t)h;
+        }
+        cnt[h]++;
+    }
+    // groups in key order (pipelines then meshes), as br__sort would give
+    for (int32_t x = 1; x < nu; x++) {
+        int32_t y = x, t = used[x];
+        while (y > 0 && keys[used[y - 1]] > keys[t]) { used[y] = used[y - 1]; y--; }
+        used[y] = t;
+    }
+    int32_t sum = 0;
+    for (int32_t x = 0; x < nu; x++) { int32_t c = cnt[used[x]]; cnt[used[x]] = sum; sum += c; }
+    for (int32_t k = 0; k < n; k++) {
+        uint32_t h = (uint32_t)((a[k].key >> 32) * 2654435761u) >> (32 - HB);
+        while (keys[h] != a[k].key) h = (h + 1) & (HN - 1);
+        tmp[cnt[h]++] = a[k];
+    }
+    memcpy(a, tmp, (size_t)n * sizeof *a);
 }
 
 static b32 br__box_in(br_v4 const *pl, int32_t np, br_v3 lo, br_v3 hi)
@@ -5499,7 +5566,7 @@ static void br__batches(br_engine *e, br__lists *L, br__ent const *a, int32_t n,
     *out_b0 = L->nbatches;
     int32_t lastpipe = -1, lastmesh = -1;
     for (int32_t k = 0; k < n; k++) {
-        int32_t i = (int32_t)a[k].slot, pipe = (int32_t)(a[k].key >> 48), ms = e->mesh[i];
+        int32_t pipe = (int32_t)(a[k].key >> 48), ms = (int32_t)a[k].mesh;
         if (pipe != lastpipe) {
             br__batch *b = &L->batches[L->nbatches++];
             b->first = L->ncmds;
@@ -5530,7 +5597,7 @@ static void br__batches(br_engine *e, br__lists *L, br__ent const *a, int32_t n,
             b->count++;
             lastmesh = ms;
         }
-        L->slots[L->nslots++] = (uint32_t)i;
+        L->slots[L->nslots++] = a[k].slot;
     }
     *out_b1 = L->nbatches;
 }
@@ -5567,23 +5634,25 @@ static void br__cull_chunk(void *arg, int32_t c, int32_t w)
             cls = br__box_class(j->pl, j->np, e->blo[k / 64], e->bhi[k / 64]);
             if (!cls) { k += 63; continue; }
         }
-        int32_t i = (int32_t)e->drawable[k];
-        if (e->hidden[i] || !(e->layers[i] & j->layers)) continue;
-        if (cls == 1 && !br__box_in(j->pl, j->np, e->wlo[i], e->whi[i])) continue;
-        br_v3 ctr = br__mul(br__add(e->wlo[i], e->whi[i]), 0.5f);
+        br__dhot const *h = &e->dhot[k];
+        if ((h->bits & BR__DH_HIDDEN) || !(h->layers & j->layers)) continue;
+        if (cls == 1 && !br__box_in(j->pl, j->np, h->lo, h->hi)) continue;
+        br_v3 ctr = br__mul(br__add(h->lo, h->hi), 0.5f);
         float dist = br__dot(br__sub(ctr, j->eye), j->fwd);
         if (j->minpx > 0) {
-            float r = br__len(br__sub(e->whi[i], e->wlo[i])) * 0.5f;
+            float r = br__len(br__sub(h->hi, h->lo)) * 0.5f;
             float px = j->ortho ? r * j->pxk : (dist > r ? r * j->pxk / dist : 1e30f);
             if (px < j->minpx) continue;
         }
-        int32_t pipe = e->pipe[i], ms = e->mesh[i];
+        int32_t pipe = h->pipe, ms = h->mesh;
+        int32_t i = (int32_t)h->slot;
         uint32_t dq = br__dq(dist);
         uint64_t key;
         if (((pipe >> 7) & 3) == 2) key = (uint64_t)pipe << 48 | (uint64_t)(65535 - dq) << 32 | (uint64_t)ms << 16;
         else key = (uint64_t)pipe << 48 | (uint64_t)ms << 32 | (uint64_t)dq << 16;
         o[n].key = key;
         o[n].slot = (uint32_t)i;
+        o[n].mesh = (uint32_t)ms;
         n++;
     }
     j->cnt[c] = n;
@@ -6095,6 +6164,121 @@ static void br__hook(br_engine *e, br__view *v, int32_t hook, unsigned fbo, int3
     f->ClipControl(BR__GL_LOWER_LEFT, BR__GL_ZERO_TO_ONE);
 }
 
+// One cascade's casters: what it must redraw (nothing, a rectangle, all)
+// and the casters to draw, sorted. Cascades are independent: one job each.
+typedef struct {
+    br_engine *e;
+    br__vgl *g;
+    br__ubo *u;
+    br_m4 const *vps;
+    uint32_t layers;
+    br__ent *ents[4], *tmp[4];
+    int32_t n[4];
+    b32 *redraw;
+} br__cascjob;
+
+static void br__cascade_job(void *arg, int32_t c, int32_t w)
+{
+    (void)w;
+    br__cascjob *J = (br__cascjob *)arg;
+    br_engine *e = J->e;
+    br__vgl *g = J->g;
+    br__ubo *u = J->u;
+    br_m4 const *vps = J->vps;
+    uint32_t layers = J->layers;
+    br__ent *ents = J->ents[c], *tmp = J->tmp[c];
+    b32 *redraw = J->redraw;
+    int32_t S = g->shadow_n;
+    J->n[c] = 0;
+        br_v4 cp[6];
+        br__planes(&vps[c], cp);
+        cp[4] = cp[5];   // sides and far: casters before the near plane still cast (depth clamp)
+        // nothing moved or changed since it was drawn, and it is where it was: kept
+        if (g->casc_valid[c] && g->casc_ver[c] == e->nupdates && g->casc_dver[c] == e->dver &&
+            g->casc_mat[c] == e->mat_version && !memcmp(&g->casc_vp[c], &vps[c], sizeof vps[c])) {
+            redraw[c] = 0;
+            return;
+        }
+        int32_t n = 0;
+        uint64_t h = 1469598103934665603ull;
+        // casters under about a texel and a half are left out
+        float tiny = u->texel[c] * 0.75f;
+        // the texels covered by casters that moved since the cascade was drawn
+        int32_t mr[4] = {S, S, -1, -1};
+        int32_t bcls = 1;
+        for (int32_t k = 0; k < e->ndrawable; k++) {
+            if ((k & 63) == 0) {
+                bcls = br__box_class(cp, 5, e->blo[k / 64], e->bhi[k / 64]);
+                if (!bcls) { k += 63; continue; }
+            }
+            br__dhot const *dh = &e->dhot[k];
+            if (!(dh->bits & BR__DH_CASTER) || !(dh->layers & layers)) continue;
+            br_v3 ext = br__sub(dh->hi, dh->lo);
+            if (ext.x < tiny && ext.y < tiny && ext.z < tiny) continue;
+            if (bcls == 1 && !br__box_in(cp, 5, dh->lo, dh->hi)) continue;
+            uint32_t i = dh->slot;
+            ents[n].key = (uint64_t)(dh->pipe & ~2) << 48 | (uint64_t)dh->mesh << 32;
+            ents[n].slot = i;
+            ents[n].mesh = dh->mesh;
+            n++;
+            h = (h ^ (uint64_t)i) * 1099511628211ull;
+            h = (h ^ (uint64_t)dh->mesh) * 1099511628211ull;
+            if (dh->mver > g->casc_ver[c]) {
+                for (int q = 0; q < 8; q++) {
+                    br_v3 p = br__v3((q & 1) ? dh->hi.x : dh->lo.x, (q & 2) ? dh->hi.y : dh->lo.y, (q & 4) ? dh->hi.z : dh->lo.z);
+                    br_v3 s3 = br_m4_point(&vps[c], p);
+                    int32_t tx = (int32_t)floorf((s3.x * 0.5f + 0.5f) * (float)S), ty = (int32_t)floorf((s3.y * 0.5f + 0.5f) * (float)S);
+                    mr[0] = BR__MIN(mr[0], tx); mr[1] = BR__MIN(mr[1], ty);
+                    mr[2] = BR__MAX(mr[2], tx); mr[3] = BR__MAX(mr[3], ty);
+                }
+            }
+        }
+        b32 full = !g->casc_valid[c] || memcmp(&g->casc_vp[c], &vps[c], sizeof vps[c]) || g->casc_hash[c] != h ||
+                   g->casc_mat[c] != e->mat_version;
+        b32 moved = mr[2] >= mr[0];
+        int32_t dr[4] = {0, 0, S, S};
+        if (!full && moved) {
+            // what they cover now and what they covered: cleared and drawn again
+            int32_t const *lr = g->casc_rect[c];
+            int32_t pad = 4;
+            dr[0] = BR__MIN(mr[0], lr[2] >= lr[0] ? lr[0] : mr[0]) - pad;
+            dr[1] = BR__MIN(mr[1], lr[3] >= lr[1] ? lr[1] : mr[1]) - pad;
+            dr[2] = BR__MAX(mr[2], lr[2]) + pad + 1;
+            dr[3] = BR__MAX(mr[3], lr[3]) + pad + 1;
+            for (int q = 0; q < 4; q++) dr[q] = BR__CLAMP(dr[q], 0, S);
+            if ((int64_t)(dr[2] - dr[0]) * (dr[3] - dr[1]) > (int64_t)S * S / 2) full = 1, dr[0] = dr[1] = 0, dr[2] = dr[3] = S;
+        }
+        redraw[c] = full || moved;
+        if (!redraw[c]) return;
+        if (!full) {
+            // only casters touching the dirty texels
+            float x0 = (float)dr[0] / (float)S * 2 - 1, x1 = (float)dr[2] / (float)S * 2 - 1;
+            float y0 = (float)dr[1] / (float)S * 2 - 1, y1 = (float)dr[3] / (float)S * 2 - 1;
+            float const *M = vps[c].m;
+            br_v4 rp[4];
+            rp[0] = br__v4(M[0] - x0 * M[3], M[4] - x0 * M[7], M[8] - x0 * M[11], M[12] - x0 * M[15]);
+            rp[1] = br__v4(x1 * M[3] - M[0], x1 * M[7] - M[4], x1 * M[11] - M[8], x1 * M[15] - M[12]);
+            rp[2] = br__v4(M[1] - y0 * M[3], M[5] - y0 * M[7], M[9] - y0 * M[11], M[13] - y0 * M[15]);
+            rp[3] = br__v4(y1 * M[3] - M[1], y1 * M[7] - M[5], y1 * M[11] - M[9], y1 * M[15] - M[13]);
+            int32_t m2 = 0;
+            for (int32_t k = 0; k < n; k++) {
+                int32_t i = (int32_t)ents[k].slot;
+                if (br__box_in(rp, 4, e->wlo[i], e->whi[i])) ents[m2++] = ents[k];
+            }
+            n = m2;
+        }
+        memcpy(g->casc_draw[c], dr, sizeof dr);
+        br__group(ents, tmp, n);
+        J->n[c] = n;
+        g->casc_vp[c] = vps[c];
+        g->casc_hash[c] = h;
+        g->casc_ver[c] = e->nupdates;
+        g->casc_mat[c] = e->mat_version;
+        g->casc_dver[c] = e->dver;
+        g->casc_valid[c] = 1;
+        memcpy(g->casc_rect[c], mr, sizeof mr);
+}
+
 static int32_t br__gl_draw(br_engine *e, br__view *v)
 {
     br__gl *G = e->gl;
@@ -6203,10 +6387,10 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     // the scene's bounds, for the shadows' reach
     br_v3 slo = br__v3(1e30f, 1e30f, 1e30f), shi = br__v3(-1e30f, -1e30f, -1e30f);
     for (int32_t k = 0; k < e->ndrawable; k++) {
-        int32_t i = (int32_t)e->drawable[k];
-        if (e->hidden[i] || !(e->layers[i] & layers)) continue;
-        slo = br__vmin(slo, e->wlo[i]);
-        shi = br__vmax(shi, e->whi[i]);
+        br__dhot const *dh = &e->dhot[k];
+        if ((dh->bits & BR__DH_HIDDEN) || !(dh->layers & layers)) continue;
+        slo = br__vmin(slo, dh->lo);
+        shi = br__vmax(shi, dh->hi);
     }
     // shadows: each cascade's casters; a cascade whose casters and place
     // are as when it was last drawn is not drawn again
@@ -6218,94 +6402,21 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
         br_v3 L3 = br__v3(u->sun_dir[0], u->sun_dir[1], u->sun_dir[2]);
         br__cascades(v, &cm, L3, slo, shi, nc, g->shadow_n, u, vps);
         u->sun_color[3] = 1;
-        int32_t S = g->shadow_n;
+        br__cascjob J;
+        J.e = e; J.g = g; J.u = u; J.vps = vps; J.layers = layers; J.redraw = redraw;
+        b32 room = 1;
         for (int32_t c = 0; c < nc; c++) {
-            br_v4 cp[6];
-            br__planes(&vps[c], cp);
-            cp[4] = cp[5];   // sides and far: casters before the near plane still cast (depth clamp)
-            // nothing moved or changed since it was drawn, and it is where it was: kept
-            if (g->casc_valid[c] && g->casc_ver[c] == e->nupdates && g->casc_dver[c] == e->dver &&
-                g->casc_mat[c] == e->mat_version && !memcmp(&g->casc_vp[c], &vps[c], sizeof vps[c])) {
-                redraw[c] = 0;
-                continue;
-            }
-            int32_t n = 0;
-            uint64_t h = 1469598103934665603ull;
-            // casters under about a texel and a half are left out
-            float tiny = u->texel[c] * 0.75f;
-            // the texels covered by casters that moved since the cascade was drawn
-            int32_t mr[4] = {S, S, -1, -1};
-            int32_t bcls = 1;
-            for (int32_t k = 0; k < e->ndrawable; k++) {
-                if ((k & 63) == 0) {
-                    bcls = br__box_class(cp, 5, e->blo[k / 64], e->bhi[k / 64]);
-                    if (!bcls) { k += 63; continue; }
-                }
-                int32_t i = (int32_t)e->drawable[k];
-                if (!e->caster[i] || !(e->layers[i] & layers)) continue;
-                br_v3 ext = br__sub(e->whi[i], e->wlo[i]);
-                if (ext.x < tiny && ext.y < tiny && ext.z < tiny) continue;
-                int32_t pipe = e->pipe[i];
-                if (bcls == 1 && !br__box_in(cp, 5, e->wlo[i], e->whi[i])) continue;
-                ents[n].key = (uint64_t)(pipe & ~2) << 48 | (uint64_t)e->mesh[i] << 32;
-                ents[n].slot = (uint32_t)i;
-                n++;
-                h = (h ^ (uint64_t)i) * 1099511628211ull;
-                h = (h ^ (uint64_t)e->mesh[i]) * 1099511628211ull;
-                if (e->mver[i] > g->casc_ver[c]) {
-                    for (int q = 0; q < 8; q++) {
-                        br_v3 p = br__v3((q & 1) ? e->whi[i].x : e->wlo[i].x, (q & 2) ? e->whi[i].y : e->wlo[i].y, (q & 4) ? e->whi[i].z : e->wlo[i].z);
-                        br_v3 s3 = br_m4_point(&vps[c], p);
-                        int32_t tx = (int32_t)floorf((s3.x * 0.5f + 0.5f) * (float)S), ty = (int32_t)floorf((s3.y * 0.5f + 0.5f) * (float)S);
-                        mr[0] = BR__MIN(mr[0], tx); mr[1] = BR__MIN(mr[1], ty);
-                        mr[2] = BR__MAX(mr[2], tx); mr[3] = BR__MAX(mr[3], ty);
-                    }
-                }
-            }
-            b32 full = !g->casc_valid[c] || memcmp(&g->casc_vp[c], &vps[c], sizeof vps[c]) || g->casc_hash[c] != h ||
-                       g->casc_mat[c] != e->mat_version;
-            b32 moved = mr[2] >= mr[0];
-            int32_t dr[4] = {0, 0, S, S};
-            if (!full && moved) {
-                // what they cover now and what they covered: cleared and drawn again
-                int32_t const *lr = g->casc_rect[c];
-                int32_t pad = 4;
-                dr[0] = BR__MIN(mr[0], lr[2] >= lr[0] ? lr[0] : mr[0]) - pad;
-                dr[1] = BR__MIN(mr[1], lr[3] >= lr[1] ? lr[1] : mr[1]) - pad;
-                dr[2] = BR__MAX(mr[2], lr[2]) + pad + 1;
-                dr[3] = BR__MAX(mr[3], lr[3]) + pad + 1;
-                for (int q = 0; q < 4; q++) dr[q] = BR__CLAMP(dr[q], 0, S);
-                if ((int64_t)(dr[2] - dr[0]) * (dr[3] - dr[1]) > (int64_t)S * S / 2) full = 1, dr[0] = dr[1] = 0, dr[2] = dr[3] = S;
-            }
-            redraw[c] = full || moved;
-            if (!redraw[c]) continue;
-            if (!full) {
-                // only casters touching the dirty texels
-                float x0 = (float)dr[0] / (float)S * 2 - 1, x1 = (float)dr[2] / (float)S * 2 - 1;
-                float y0 = (float)dr[1] / (float)S * 2 - 1, y1 = (float)dr[3] / (float)S * 2 - 1;
-                float const *M = vps[c].m;
-                br_v4 rp[4];
-                rp[0] = br__v4(M[0] - x0 * M[3], M[4] - x0 * M[7], M[8] - x0 * M[11], M[12] - x0 * M[15]);
-                rp[1] = br__v4(x1 * M[3] - M[0], x1 * M[7] - M[4], x1 * M[11] - M[8], x1 * M[15] - M[12]);
-                rp[2] = br__v4(M[1] - y0 * M[3], M[5] - y0 * M[7], M[9] - y0 * M[11], M[13] - y0 * M[15]);
-                rp[3] = br__v4(y1 * M[3] - M[1], y1 * M[7] - M[5], y1 * M[11] - M[9], y1 * M[15] - M[13]);
-                int32_t m2 = 0;
-                for (int32_t k = 0; k < n; k++) {
-                    int32_t i = (int32_t)ents[k].slot;
-                    if (br__box_in(rp, 4, e->wlo[i], e->whi[i])) ents[m2++] = ents[k];
-                }
-                n = m2;
-            }
-            memcpy(g->casc_draw[c], dr, sizeof dr);
-            br__sort(ents, tmp, n);
-            br__batches(e, &L, ents, n, &cb0[c], &cb1[c]);
-            g->casc_vp[c] = vps[c];
-            g->casc_hash[c] = h;
-            g->casc_ver[c] = e->nupdates;
-            g->casc_mat[c] = e->mat_version;
-            g->casc_dver[c] = e->dver;
-            g->casc_valid[c] = 1;
-            memcpy(g->casc_rect[c], mr, sizeof mr);
+            J.ents[c] = c ? BR__NEW(sa, br__ent, e->ndrawable + 1) : ents;
+            J.tmp[c] = c ? BR__NEW(sa, br__ent, e->ndrawable + 1) : tmp;
+            room = room && J.ents[c] && J.tmp[c];
+        }
+        if (room) {
+            if (e->host.workers && e->host.workers->run && nc > 1 && e->ndrawable > 4096)
+                e->host.workers->run(e->host.workers->ctx, nc, br__cascade_job, &J);
+            else
+                for (int32_t c = 0; c < nc; c++) br__cascade_job(&J, c, 0);
+            for (int32_t c = 0; c < nc; c++)
+                if (redraw[c]) br__batches(e, &L, J.ents[c], J.n[c], &cb0[c], &cb1[c]);
         }
     } else {
         u->sun_color[3] = 0;
@@ -6316,15 +6427,15 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     if (feat & BR_OUTLINE) {
         int32_t n = 0;
         for (int32_t k = 0; k < e->ndrawable; k++) {
-            int32_t i = (int32_t)e->drawable[k];
-            if (e->hidden[i] || !(e->flags[i] & BR_OUTLINE_MASK) || !(e->layers[i] & layers)) continue;
-            if (e->meshv[e->mesh[i]].lines || !br__box_in(pl, 6, e->wlo[i], e->whi[i])) continue;
-            int32_t pipe = e->pipe[i];
-            ents[n].key = (uint64_t)(pipe & 1) << 48 | (uint64_t)e->mesh[i] << 32;
-            ents[n].slot = (uint32_t)i;
+            br__dhot const *dh = &e->dhot[k];
+            if ((dh->bits & (BR__DH_HIDDEN | BR__DH_LINES)) || !(dh->bits & BR__DH_OUTLINE) || !(dh->layers & layers)) continue;
+            if (!br__box_in(pl, 6, dh->lo, dh->hi)) continue;
+            ents[n].key = (uint64_t)(dh->pipe & 1) << 48 | (uint64_t)dh->mesh << 32;
+            ents[n].slot = dh->slot;
+            ents[n].mesh = dh->mesh;
             n++;
         }
-        br__sort(ents, tmp, n);
+        br__group(ents, tmp, n);
         br__batches(e, &L, ents, n, &ob0, &ob1);
     }
     // the frame's data to the GPU
