@@ -191,17 +191,24 @@ vec3 br_shade(br_surf s, float ao_screen)
             att *= sa * sa;
         }
         if (att > 0.0 && L.shadow.w > 0.0) {
-            // a spot's shadow: its tile of the atlas, pushed out along the
-            // normal by about a texel at this distance, 3x3 tent in 4 taps
+            // the light's shadow tile in the atlas: a spot's one, or the
+            // cube face of a point light that faces this point; pushed out
+            // along the normal by about a texel here, 3x3 tent in 4 taps
+            int tile = int(L.shadow.x);
+            if (L.color.w < 1.5) {
+                vec3 a = abs(-d);
+                int f = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 1 : 0) : a.y >= a.z ? (d.y > 0.0 ? 3 : 2) : (d.z > 0.0 ? 5 : 4);
+                tile += f;
+            }
             float k = sqrt(d2) * L.dir.w * (1.0 + 2.0 * sqrt(max(1.0 - dot(P.n, l) * dot(P.n, l), 0.0)));
-            vec4 sp = L.lvp * vec4(s.world + P.n * k, 1.0);
+            vec4 sp = br_shadowmats[tile] * vec4(s.world + P.n * k, 1.0);
             vec3 q3 = sp.xyz / sp.w;
             vec2 uv = q3.xy * 0.5 + 0.5;
             if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {
-                vec2 t = L.shadow.xy + uv * L.shadow.z, o = vec2(0.5) * u_shadowp.w;
-                float f = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))
-                        + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));
-                att *= f * 0.25;
+                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;
+                float sh = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))
+                         + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));
+                att *= sh * 0.25;
             }
         }
         if (att > 0.0) c += br_direct(P, l, L.color.rgb * att);

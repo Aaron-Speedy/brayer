@@ -46,8 +46,8 @@ for (;;) {
   metallic-roughness, normals, occlusion and emission), triplanar mapping,
   alpha mask and blend, double-sided and unlit materials.
 - **Lighting**: a sun with cascaded shadows, re-drawn only where something
-  moved; up to hundreds of point and spot lights, clustered on the CPU, up
-  to 16 spots with cached shadow maps; an
+  moved; up to hundreds of point and spot lights, clustered on the CPU, spot
+  and point lights with cached shadow maps (an atlas of 16 tiles); an
   environment (procedural sky, uniform color, or HDR picture) for diffuse
   and specular image lighting.
 - **Effects by feature bits**: ambient occlusion, bloom, height fog,

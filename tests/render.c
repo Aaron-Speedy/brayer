@@ -246,6 +246,20 @@ static void test_spot_shadow(void)
     int unshadowed = px2[((int)sh.y * W + (int)sh.x) * 4];
     printf("  spot shadow: floor beside the box %d, in its shadow %d, the same spot unshadowed %d\n", r[0], shadowed, unshadowed);
     CHECK(shadowed + 40 < unshadowed && r[0] > 60, "spot shadow missing (%d vs %d)", shadowed, unshadowed);
+    // a point light: the same box shadows the floor in every direction
+    br_lightdesc pd = {.kind = BR_POINT, .position = {0, 2.2f, 0}, .intensity = 25, .range = 10, .shadows = 1};
+    br_light_set(e, l, &pd);
+    shoot(e, v, 0, px);
+    int ps[4], pu[4];
+    br_v3 pts[4] = {{0.9f, 0, 0}, {-0.9f, 0, 0}, {0, 0, 0.9f}, {0, 0, -0.9f}};
+    for (int k = 0; k < 4; k++) { br_v3 q2 = br_project(e, v, pts[k]); ps[k] = px[((int)q2.y * W + (int)q2.x) * 4]; }
+    pd.shadows = 0;
+    br_light_set(e, l, &pd);
+    shoot(e, v, 0, px2);
+    int okp = 1;
+    for (int k = 0; k < 4; k++) { br_v3 q2 = br_project(e, v, pts[k]); pu[k] = px2[((int)q2.y * W + (int)q2.x) * 4]; okp &= ps[k] + 40 < pu[k]; }
+    printf("  point shadow: shadowed %d %d %d %d, unshadowed %d %d %d %d\n", ps[0], ps[1], ps[2], ps[3], pu[0], pu[1], pu[2], pu[3]);
+    CHECK(okp, "point light shadow missing on some side");
     br_freechain(&a);
 }
 

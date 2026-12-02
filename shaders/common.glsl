@@ -34,12 +34,13 @@ struct BrMat {
     uvec4 tex, tex2;
     vec4 params[2];
 };
-struct BrLight { vec4 pos, color, dir, spot, shadow; mat4 lvp; };   // shadow: tile u, v, size, on
+struct BrLight { vec4 pos, color, dir, spot, shadow; };   // shadow: first tile, -, -, on
 layout(std430, binding = 1) readonly buffer BrInsts { BrInst br_inst[]; };
 layout(std430, binding = 2) readonly buffer BrMats { BrMat br_mats[]; };
 layout(std430, binding = 3) readonly buffer BrLights { BrLight br_lights[]; };
 layout(std430, binding = 4) readonly buffer BrClusters { uvec2 br_clusters[]; };
 layout(std430, binding = 5) readonly buffer BrLidx { uint br_lidx[]; };
+layout(std430, binding = 8) readonly buffer BrShadowMats { mat4 br_shadowmats[]; };   // per atlas tile
 
 const float BR_PI = 3.14159265358979;
 

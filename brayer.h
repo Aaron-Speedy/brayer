@@ -534,7 +534,8 @@ typedef struct {
     float   range;
     float   inner, outer; // spot: cone half-angles, radians
     int32_t shadows;      // sun: cascaded shadows (one sun may); spot: a
-                          // shadow map (up to 16 spots); point: none
+                          // tile of the shadow atlas; point: six tiles (the
+                          // atlas has 16)
 } br_lightdesc;
 br_light br_light_make(br_engine *, br_lightdesc const *);
 void     br_light_set(br_engine *, br_light, br_lightdesc const *);
@@ -1260,8 +1261,7 @@ typedef struct {
     float color[4];             // rgb * intensity, kind
     float dir[4];               // spot direction (toward travel), -
     float spot[4];              // scale, offset
-    float shadow[4];            // tile u, v, size, on (spot shadows)
-    float lvp[16];              // the spot's view-projection, depth 0..1
+    float shadow[4];            // first atlas tile, -, -, on
 } br__glight;
 typedef struct { uint32_t count, instances, first, base, baseinst; } br__cmd;
 typedef struct { float pos[3]; uint32_t nrm, tan; float uv[2]; uint32_t col; } br__vtx;
@@ -3873,12 +3873,13 @@ static char const br__glsl_common_glsl[] =
     "    uvec4 tex, tex2;\n"
     "    vec4 params[2];\n"
     "};\n"
-    "struct BrLight { vec4 pos, color, dir, spot, shadow; mat4 lvp; };   // shadow: tile u, v, size, on\n"
+    "struct BrLight { vec4 pos, color, dir, spot, shadow; };   // shadow: first tile, -, -, on\n"
     "layout(std430, binding = 1) readonly buffer BrInsts { BrInst br_inst[]; };\n"
     "layout(std430, binding = 2) readonly buffer BrMats { BrMat br_mats[]; };\n"
     "layout(std430, binding = 3) readonly buffer BrLights { BrLight br_lights[]; };\n"
     "layout(std430, binding = 4) readonly buffer BrClusters { uvec2 br_clusters[]; };\n"
     "layout(std430, binding = 5) readonly buffer BrLidx { uint br_lidx[]; };\n"
+    "layout(std430, binding = 8) readonly buffer BrShadowMats { mat4 br_shadowmats[]; };   // per atlas tile\n"
     "\n"
     "const float BR_PI = 3.14159265358979;\n"
     "\n"
@@ -4462,17 +4463,24 @@ static char const br__glsl_mesh_frag[] =
     "            att *= sa * sa;\n"
     "        }\n"
     "        if (att > 0.0 && L.shadow.w > 0.0) {\n"
-    "            // a spot's shadow: its tile of the atlas, pushed out along the\n"
-    "            // normal by about a texel at this distance, 3x3 tent in 4 taps\n"
+    "            // the light's shadow tile in the atlas: a spot's one, or the\n"
+    "            // cube face of a point light that faces this point; pushed out\n"
+    "            // along the normal by about a texel here, 3x3 tent in 4 taps\n"
+    "            int tile = int(L.shadow.x);\n"
+    "            if (L.color.w < 1.5) {\n"
+    "                vec3 a = abs(-d);\n"
+    "                int f = a.x >= a.y && a.x >= a.z ? (d.x > 0.0 ? 1 : 0) : a.y >= a.z ? (d.y > 0.0 ? 3 : 2) : (d.z > 0.0 ? 5 : 4);\n"
+    "                tile += f;\n"
+    "            }\n"
     "            float k = sqrt(d2) * L.dir.w * (1.0 + 2.0 * sqrt(max(1.0 - dot(P.n, l) * dot(P.n, l), 0.0)));\n"
-    "            vec4 sp = L.lvp * vec4(s.world + P.n * k, 1.0);\n"
+    "            vec4 sp = br_shadowmats[tile] * vec4(s.world + P.n * k, 1.0);\n"
     "            vec3 q3 = sp.xyz / sp.w;\n"
     "            vec2 uv = q3.xy * 0.5 + 0.5;\n"
     "            if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {\n"
-    "                vec2 t = L.shadow.xy + uv * L.shadow.z, o = vec2(0.5) * u_shadowp.w;\n"
-    "                float f = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))\n"
-    "                        + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));\n"
-    "                att *= f * 0.25;\n"
+    "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n"
+    "                float sh = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))\n"
+    "                         + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));\n"
+    "                att *= sh * 0.25;\n"
     "            }\n"
     "        }\n"
     "        if (att > 0.0) c += br_direct(P, l, L.color.rgb * att);\n"
@@ -4896,7 +4904,7 @@ typedef struct { int32_t b0, b1; } br__listrange;   // batches [b0, b1)
 
 struct br__gl {
     br__glf  f;
-    unsigned vao, vbo, ibo, inst, mats, ubo, stream_slots, stream_cmds, lights_buf, clusters_buf, lidx_buf;
+    unsigned vao, vbo, ibo, inst, mats, ubo, stream_slots, stream_cmds, lights_buf, clusters_buf, lidx_buf, smats_buf;
     iz       cap_slots, cap_cmds, cap_lights, cap_clusters, cap_lidx;
     unsigned tarr[2][4];             // material texture arrays: linear, sRGB
     int32_t  tcap[2][4];
@@ -4997,6 +5005,8 @@ static b32 br__gl_init(br_engine *e)
     f->CreateBuffers(1, &g->lights_buf);
     f->CreateBuffers(1, &g->clusters_buf);
     f->CreateBuffers(1, &g->lidx_buf);
+    f->CreateBuffers(1, &g->smats_buf);
+    f->NamedBufferStorage(g->smats_buf, 16 * 64, 0, BR__GL_DYNAMIC_STORAGE_BIT);
     g->bytes = e->d.vertex_bytes + e->d.index_bytes + (int64_t)e->d.max_nodes * 64 + (int64_t)e->d.max_materials * (int64_t)sizeof(br__gmat);
     // the vertex layout (br__vtx) and the per-instance node slot
     f->CreateVertexArrays(1, &g->vao);
@@ -5065,7 +5075,7 @@ static void br__gl_free(br_engine *e)
     br__gl *g = e->gl;
     if (!g) return;
     br__glf *f = &g->f;
-    unsigned bufs[] = {g->vbo, g->ibo, g->inst, g->mats, g->ubo, g->stream_slots, g->stream_cmds, g->lights_buf, g->clusters_buf, g->lidx_buf};
+    unsigned bufs[] = {g->vbo, g->ibo, g->inst, g->mats, g->ubo, g->stream_slots, g->stream_cmds, g->lights_buf, g->clusters_buf, g->lidx_buf, g->smats_buf};
     f->DeleteBuffers((int)BR__COUNT(bufs), bufs);
     f->DeleteVertexArrays(1, &g->vao);
     for (int s = 0; s < 2; s++) f->DeleteTextures(4, g->tarr[s]);
@@ -5734,7 +5744,7 @@ static br_m4 br__persp01(float fovy, float n, float f)
 }
 
 enum { BR__SPOTS = 16, BR__SPOT_TILE = 512 };
-typedef struct { int32_t light, glight; br_m4 lvp; } br__spotreq;
+typedef struct { int32_t light, glight; br_m4 lvp; } br__spotreq;   // one per atlas tile
 
 static void br__lights(br_engine *e, br__cammats const *cm, br__ubo *u, br__glight **out_l, int32_t *out_nl,
                        uint32_t **out_cl, uint32_t **out_idx, int32_t *out_nidx, int32_t *sun_shadow,
@@ -5786,18 +5796,24 @@ static void br__lights(br_engine *e, br__cammats const *cm, br__ubo *u, br__glig
         g->spot[0] = 1 / (ci - co);
         g->spot[1] = -co / (ci - co);
         memset(g->shadow, 0, sizeof g->shadow);
-        if (spot_shadows && d->kind == BR_SPOT && d->shadows && *nspots < BR__SPOTS) {
-            int32_t t = (*nspots)++;
-            float fov = 2 * BR__CLAMP(d->outer > 0 ? d->outer : 0.6f, 0.05f, 1.45f) + 0.05f;
-            br_v3 up = fabsf(dir.y) < 0.99f ? br__v3(0, 1, 0) : br__v3(1, 0, 0);
-            br_m4 lvp = br_m4_mul(br__persp01(fov, BR__MAX(range * 0.002f, 0.02f), range), br__lookat(pos, br__add(pos, dir), up));
-            spots[t].light = s;
-            spots[t].glight = nl;
-            spots[t].lvp = lvp;
-            memcpy(g->lvp, lvp.m, 64);
-            g->shadow[0] = (float)(t % 4) * 0.25f;
-            g->shadow[1] = (float)(t / 4) * 0.25f;
-            g->shadow[2] = 0.25f;
+        int32_t ntiles = d->kind == BR_SPOT ? 1 : 6;
+        if (spot_shadows && d->shadows && *nspots + ntiles <= BR__SPOTS) {
+            int32_t t0 = *nspots;
+            float fov = d->kind == BR_SPOT ? 2 * BR__CLAMP(d->outer > 0 ? d->outer : 0.6f, 0.05f, 1.45f) + 0.05f : 1.658f;   // 95 degrees a cube face
+            br_m4 proj = br__persp01(fov, BR__MAX(range * 0.002f, 0.02f), range);
+            for (int32_t f = 0; f < ntiles; f++) {
+                br_v3 fwd = dir, up = fabsf(dir.y) < 0.99f ? br__v3(0, 1, 0) : br__v3(1, 0, 0);
+                if (ntiles == 6) {   // faces +x -x +y -y +z -z, as the shader picks them
+                    float sg = (f & 1) ? -1.0f : 1.0f;
+                    fwd = f < 2 ? br__v3(sg, 0, 0) : f < 4 ? br__v3(0, sg, 0) : br__v3(0, 0, sg);
+                    up = f == 2 || f == 3 ? br__v3(0, 0, 1) : br__v3(0, 1, 0);
+                }
+                int32_t t = (*nspots)++;
+                spots[t].light = s * 8 + f;
+                spots[t].glight = nl;
+                spots[t].lvp = br_m4_mul(proj, br__lookat(pos, br__add(pos, fwd), up));
+            }
+            g->shadow[0] = (float)t0;
             g->shadow[3] = 1;
             g->dir[3] = 2 * tanf(fov * 0.5f) / (float)BR__SPOT_TILE;   // texel size per metre of distance
         }
@@ -6196,8 +6212,8 @@ static void br__hook(br_engine *e, br__view *v, int32_t hook, unsigned fbo, int3
     f->VertexArrayVertexBuffer(G->vao, 1, G->stream_slots, 0, 4);
     f->BindBuffer(BR__GL_DRAW_INDIRECT_BUFFER, G->stream_cmds);
     f->BindBufferBase(BR__GL_UNIFORM_BUFFER, 0, G->ubo);
-    unsigned ss[8] = {0, G->inst, G->mats, G->lights_buf, G->clusters_buf, G->lidx_buf, G->vbo, G->ibo};
-    for (unsigned k = 1; k < 8; k++) f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, k, ss[k]);
+    unsigned ss[9] = {0, G->inst, G->mats, G->lights_buf, G->clusters_buf, G->lidx_buf, G->vbo, G->ibo, G->smats_buf};
+    for (unsigned k = 1; k < 9; k++) f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, k, ss[k]);
     f->ColorMask(1, 1, 1, 1);
     f->Disable(BR__GL_SCISSOR_TEST);
     f->ClipControl(BR__GL_LOWER_LEFT, BR__GL_ZERO_TO_ONE);
@@ -6536,6 +6552,11 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     br__stream(e, G->clusters_buf, &G->cap_clusters, clusters, clusters ? (iz)BR__CX * BR__CY * BR__CZ * 8 : 0);
     br__stream(e, G->lidx_buf, &G->cap_lidx, lidx, (iz)nlidx * 4);
     br__stream(e, G->ubo, &(iz){0}, u, (iz)sizeof *u);
+    if (nspots) {
+        float sm[BR__SPOTS][16];
+        for (int32_t t = 0; t < nspots; t++) memcpy(sm[t], spots[t].lvp.m, 64);
+        f->NamedBufferSubData(G->smats_buf, 0, (ptrdiff_t)nspots * 64, sm);
+    }
     double tcpu = br__ms(e);
 
     // ---- GPU passes
@@ -6553,6 +6574,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, 5, G->lidx_buf);
     f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, 6, G->vbo);
     f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, 7, G->ibo);
+    f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, 8, G->smats_buf);
     for (int s = 0; s < 2; s++)
         for (int c = 0; c < 4; c++) f->BindTextureUnit((unsigned)(8 + 4 * (1 - s) + c), G->tarr[s][c] ? G->tarr[s][c] : G->dummy_arr);
     f->BindTextureUnit(1, G->envspec);
