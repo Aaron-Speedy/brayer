@@ -1633,7 +1633,16 @@ static uint32_t br__pack1010102(float x, float y, float z, float w)
     return ((uint32_t)ix & 0x3ff) | ((uint32_t)iy & 0x3ff) << 10 | ((uint32_t)iz_ & 0x3ff) << 20 | ((uint32_t)iw & 3) << 30;
 }
 
+static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved);
+
 br_mesh br_mesh_make(br_engine *e, br_meshdata const *md)
+{
+    return br__mesh_make(e, md, 0, 0, 0);
+}
+
+// kp and ki: the kept geometry, reserved by a caller that builds the data
+// in the arena itself (shapes), so its own reset does not free them.
+static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uint32_t *ki, b32 reserved)
 {
     br_mesh none = {0};
     if (!e || !md || !md->positions || md->nvertices <= 0 || md->nindices < 0 ||
@@ -1682,9 +1691,9 @@ br_mesh br_mesh_make(br_engine *e, br_meshdata const *md)
     br_mark mk = br_save(e->arena);
     // Work arrays come from the engine arena's free space and are given
     // back after; what is kept for picking is allocated first.
-    br_v3 *kp = 0;
-    uint32_t *ki = 0;
-    if (e->d.keep_geometry && !lines && !(md->flags & BR_MESH_NOPICK)) {
+    b32 keep = e->d.keep_geometry && !lines && !(md->flags & BR_MESH_NOPICK);
+    if (!keep) kp = 0, ki = 0;
+    if (keep && !reserved) {
         kp = BR__NEW(e->arena, br_v3, onv);
         ki = BR__NEW(e->arena, uint32_t, ni);
         if (!kp || !ki) {
@@ -1814,10 +1823,21 @@ typedef struct {
     br_v2 *uv;
     uint32_t *ix;
     int32_t nv, ni;
+    br_v3 *kp;          // kept for picking, reserved first
+    uint32_t *ki;
 } br__shape;
 
-static b32 br__shape_new(br_engine *e, br__shape *s, int32_t nv, int32_t ni)
+// Reserves the kept geometry, then the work arrays; *mk is set to the
+// mark after the kept part, for the caller's reset.
+static b32 br__shape_new(br_engine *e, br__shape *s, int32_t nv, int32_t ni, br_mark *mk)
 {
+    s->kp = 0;
+    s->ki = 0;
+    if (e->d.keep_geometry) {
+        s->kp = BR__NEW(e->arena, br_v3, nv);
+        s->ki = BR__NEW(e->arena, uint32_t, ni);
+    }
+    *mk = br_save(e->arena);
     s->p = BR__NEW(e->arena, br_v3, nv);
     s->n = BR__NEW(e->arena, br_v3, nv);
     s->uv = BR__NEW(e->arena, br_v2, nv);
@@ -1845,6 +1865,8 @@ static void br__st(br__shape *s, uint32_t a, uint32_t b, uint32_t c)
 static br_mesh br__shape_make(br_engine *e, br__shape *s)
 {
     br_meshdata md;
+    br_v3 *kp = s->kp;
+    uint32_t *ki = s->ki;
     memset(&md, 0, sizeof md);
     md.positions = s->p;
     md.normals = s->n;
@@ -1852,7 +1874,7 @@ static br_mesh br__shape_make(br_engine *e, br__shape *s)
     md.nvertices = s->nv;
     md.indices = s->ix;
     md.nindices = s->ni;
-    return br_mesh_make(e, &md);
+    return br__mesh_make(e, &md, kp, ki, 1);
 }
 
 br_mesh br_box(br_engine *e, br_v3 size)
@@ -1861,7 +1883,7 @@ br_mesh br_box(br_engine *e, br_v3 size)
     if (!e) return none;
     br_mark mk = br_save(e->arena);
     br__shape s;
-    if (!br__shape_new(e, &s, 24, 36)) { br_reset(e->arena, mk); return none; }
+    if (!br__shape_new(e, &s, 24, 36, &mk)) { br_reset(e->arena, mk); return none; }
     br_v3 h = br__mul(size, 0.5f);
     for (int f = 0; f < 6; f++) {
         int ax = f / 2;
@@ -1892,7 +1914,7 @@ br_mesh br_sphere(br_engine *e, float r, int32_t detail)
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 32, rings = BR__MAX(seg / 2, 2);
     br_mark mk = br_save(e->arena);
     br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * (rings + 1), seg * rings * 6)) { br_reset(e->arena, mk); return none; }
+    if (!br__shape_new(e, &s, (seg + 1) * (rings + 1), seg * rings * 6, &mk)) { br_reset(e->arena, mk); return none; }
     for (int32_t j = 0; j <= rings; j++) {
         float th = BR__PI * (float)j / (float)rings;
         for (int32_t i = 0; i <= seg; i++) {
@@ -1921,7 +1943,7 @@ static br_mesh br__lathe(br_engine *e, float r, float h, int32_t detail, b32 con
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 32;
     br_mark mk = br_save(e->arena);
     br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * 4 + 2 * (seg + 2), seg * 12)) { br_reset(e->arena, mk); return none; }
+    if (!br__shape_new(e, &s, (seg + 1) * 4 + 2 * (seg + 2), seg * 12, &mk)) { br_reset(e->arena, mk); return none; }
     float slope = cone ? r / h : 0;
     for (int32_t i = 0; i <= seg; i++) {
         float ph = 2 * BR__PI * (float)i / (float)seg, sx = sinf(ph), cz = cosf(ph);
@@ -1961,7 +1983,7 @@ br_mesh br_plane(br_engine *e, float w, float d)
     if (!e) return none;
     br_mark mk = br_save(e->arena);
     br__shape s;
-    if (!br__shape_new(e, &s, 4, 6)) { br_reset(e->arena, mk); return none; }
+    if (!br__shape_new(e, &s, 4, 6, &mk)) { br_reset(e->arena, mk); return none; }
     br_v3 up = br__v3(0, 1, 0);
     br__sv(&s, br__v3(-w / 2, 0, d / 2), up, 0, w > 0 ? d : 1);
     br__sv(&s, br__v3(w / 2, 0, d / 2), up, w, d);
@@ -1981,7 +2003,7 @@ br_mesh br_torus(br_engine *e, float R, float r, int32_t detail)
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 48, tube = BR__MAX(seg / 2, 3);
     br_mark mk = br_save(e->arena);
     br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * (tube + 1), seg * tube * 6)) { br_reset(e->arena, mk); return none; }
+    if (!br__shape_new(e, &s, (seg + 1) * (tube + 1), seg * tube * 6, &mk)) { br_reset(e->arena, mk); return none; }
     for (int32_t i = 0; i <= seg; i++) {
         float a = 2 * BR__PI * (float)i / (float)seg;
         br_v3 c = br__v3(sinf(a) * R, 0, cosf(a) * R);
@@ -2713,9 +2735,10 @@ static int32_t br__motion_start(br_engine *e, int32_t s, int32_t ch, br_motion c
         if (ch == BR_ROT) {
             mo->off = br_qmul(old, br__qconj(nv));
         } else {
-            br_v4 nvp = br__mo_base(e, mo, t - 1e-3);
+            // the new motion's speed from just after now: it may start now
+            br_v4 nvn = br__mo_base(e, mo, t + 1e-3);
             mo->off = br__v4sub(old, nv);
-            mo->offv = br__v4sub(oldv, br__v4mul(br__v4sub(nv, nvp), 1e3f));
+            mo->offv = br__v4sub(oldv, br__v4mul(br__v4sub(nvn, nv), 1e3f));
         }
         mo->bt0 = t;
         mo->bw = 6.64f / m->blend;
@@ -3269,8 +3292,8 @@ static void br__ray(br__cammats const *m, float x, float y, br_v3 *o, br_v3 *d)
                         q[2] * a.x + q[6] * a.y + q[10] * a.z + q[14]), 1 / wa);
     pb = br__mul(br__v3(q[0] * b.x + q[4] * b.y + q[8] * b.z + q[12], q[1] * b.x + q[5] * b.y + q[9] * b.z + q[13],
                         q[2] * b.x + q[6] * b.y + q[10] * b.z + q[14]), 1 / wb);
-    *o = pa;
     *d = br__norm(br__sub(pb, pa));
+    *o = m->proj.m[15] == 0 ? m->eye : pa;   // perspective: from the eye itself
 }
 
 br_v3 br_project(br_engine *e, br_view vh, br_v3 p)
@@ -3516,7 +3539,8 @@ static char const br__glsl_ao_frag[] =
     "        vec3 Q = br_vpos(su);\n"
     "        float buried = Q.z - S.z;\n"
     "        float range = smoothstep(0.0, 1.0, radius / max(abs(P.z - Q.z), 1e-4));\n"
-    "        occ += smoothstep(0.02 * radius, 0.2 * radius, buried) * range;\n"
+    "        float bias = 0.03 * radius + 0.002 * -P.z;\n"
+    "        occ += smoothstep(bias, bias + 0.2 * radius, buried) * range;\n"
     "    }\n"
     "    o_color = vec4(pow(clamp(1.0 - occ / float(NS), 0.0, 1.0), 1.5), -P.z, 0.0, 1.0);\n"
     "}\n"
@@ -3947,9 +3971,7 @@ static char const br__glsl_grid_frag[] =
     "    if (ax.y < 1.0) { col = vec3(0.65, 0.12, 0.1); a = max(a, (1.0 - ax.y) * fade); }\n"
     "    if (ax.x < 1.0) { col = vec3(0.1, 0.2, 0.7); a = max(a, (1.0 - ax.x) * fade); }\n"
     "    if (a <= 0.003) discard;\n"
-    "    vec3 cc = col / max(u_env.z, 1e-6);\n"
-    "    if (u_misc.y > 0.0) cc = br_tonemap(cc);\n"
-    "    o_color = vec4(cc * a, a);\n"
+    "    o_color = vec4(col * a, a);   // a display color; alpha is masked off\n"
     "    gl_FragDepth = c.z / c.w;\n"
     "}\n"
     "\n";
@@ -3962,14 +3984,13 @@ static char const br__glsl_line_frag[] =
     "\n"
     "void main()\n"
     "{\n"
-    "    vec3 c = v_col.rgb / max(u_env.z, 1e-6);\n"
+    "    vec3 c = v_col.rgb;\n"
     "    if (u_fog.w > 0.0) {\n"
     "        vec3 d = v_world - u_eye.xyz;\n"
     "        float f = 1.0 - exp(-u_fog.x * exp(-u_fog.z * (u_eye.y - u_fog.y)) * length(d));\n"
     "        c = mix(c, u_fog_color.rgb, clamp(f, 0.0, 1.0));\n"
     "    }\n"
-    "    if (u_misc.y > 0.0) c = br_tonemap(c);\n"
-    "    o_color = vec4(c, 1.0);\n"
+    "    o_color = vec4(c, 0.0);   // a display color: not tone mapped\n"
     "}\n"
     "\n";
 static char const br__glsl_line_vert[] =
@@ -4304,9 +4325,13 @@ static char const br__glsl_mesh_frag[] =
     "    // keep the normal facing the eye after maps and hooks\n"
     "    if (dot(s.normal, s.view) < 0.0) s.normal = normalize(s.normal - s.view * (dot(s.normal, s.view) * 1.01));\n"
     "    float alpha = s.color.a;\n"
+    "    // Display colors (unlit) are shown exactly as given: in the HDR target\n"
+    "    // alpha is the tone mapper's weight, 0 for them (see post.frag)\n"
     "    vec3 c;\n"
+    "    float lit = 1.0;\n"
     "    if (s.unlit) {\n"
-    "        c = s.color.rgb / max(u_env.z, 1e-6);\n"
+    "        c = s.color.rgb;\n"
+    "        lit = 0.0;\n"
     "    } else {\n"
     "        float ao = 1.0;\n"
     "        if (u_misc.w > 0.0) {\n"
@@ -4318,11 +4343,11 @@ static char const br__glsl_mesh_frag[] =
     "    }\n"
     "    c += s.emissive;\n"
     "    c = br_apply_fog(c, s.world);\n"
-    "    if (u_misc.y > 0.0) c = br_tonemap(c);   // direct: straight to the output\n"
+    "    if (u_misc.y > 0.0 && lit > 0.0) c = br_tonemap(c);   // direct: straight to the output\n"
     "#ifdef BR_BLEND\n"
     "    o_color = vec4(c * alpha, alpha);\n"
     "#else\n"
-    "    o_color = vec4(c, 1.0);\n"
+    "    o_color = vec4(c, lit);\n"
     "#endif\n"
     "#endif\n"
     "#endif\n"
@@ -4402,9 +4427,12 @@ static char const br__glsl_post_frag[] =
     "\n"
     "void main()\n"
     "{\n"
-    "    vec3 c = textureLod(br_hdr, v_uv, 0.0).rgb;\n"
+    "    vec4 h = textureLod(br_hdr, v_uv, 0.0);\n"
+    "    vec3 c = h.rgb;\n"
     "    if (u_has_bloom != 0) c = mix(c, textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y, u_bloom.x);\n"
-    "    c = br_tonemap(c);\n"
+    "    // alpha: how much of the pixel is lit (tone mapped) rather than a\n"
+    "    // display color (unlit things, lines, the background), shown as given\n"
+    "    c = mix(h.rgb, br_tonemap(c), clamp(h.a, 0.0, 1.0));\n"
     "    if (u_has_outline != 0) {\n"
     "        vec2 px = u_viewport.zw;\n"
     "        float m0 = textureLod(br_mask, v_uv, 0.0).r;\n"
@@ -5123,7 +5151,7 @@ static b32 br__targets(br_engine *e, br__view *v)
         g->bytes += px * 16;
     }
     if (feat & BR_PREPASS) {
-        g->pre_depth = br__tex2d(f, BR__GL_DEPTH_COMPONENT32F, rw, rh, BR__GL_NEAREST);
+        g->pre_depth = br__tex2d(f, BR__GL_DEPTH_COMPONENT32F, rw, rh, BR__GL_LINEAR);   // planes stay planes
         g->pre_fbo = br__fbo(f, 0, g->pre_depth);
         g->bytes += px * 4;
     }
@@ -6040,8 +6068,8 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     if (!g->post) f->Enable(BR__GL_FRAMEBUFFER_SRGB);
     br_v4 bg = v->d.background;
     if (bg.x == 0 && bg.y == 0 && bg.z == 0 && bg.w == 0) bg = br__v4(0.035f, 0.04f, 0.05f, 1);
-    float bgc[4] = {bg.x, bg.y, bg.z, bg.w};
-    if (g->post) for (int k = 0; k < 3; k++) bgc[k] /= expo;
+    // the background is a display color: alpha 0, not tone mapped
+    float bgc[4] = {bg.x, bg.y, bg.z, g->post ? 0.0f : bg.w};
     f->ClearNamedFramebufferfv(mfbo, BR__GL_COLOR, 0, bgc);
     f->ClearNamedFramebufferfv(mfbo, BR__GL_DEPTH, 0, &zero);
     f->DepthFunc(BR__GL_GREATER);
@@ -6065,7 +6093,9 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             f->BlendFunc(BR__GL_ONE, BR__GL_ONE_MINUS_SRC_ALPHA);
             f->DepthFunc(BR__GL_GREATER);
             f->DepthMask(0);
+            f->ColorMask(1, 1, 1, 0);   // the tone map weight of what is under it stays
             br__fullscreen(e, pgr);
+            f->ColorMask(1, 1, 1, 1);
             calls++;
             f->Disable(BR__GL_BLEND);
         }
@@ -6242,6 +6272,671 @@ int32_t br_draw(br_engine *e, br_view vh)
         return changed;
     }
     return br__gl_draw(e, v);
+}
+
+// ======================================================================
+// glTF 2.0
+// ======================================================================
+
+// JSON, parsed into a flat array of values: objects and arrays know their
+// first child and every value its next sibling. Depth is capped (no
+// recursion on the input's nesting); strings stay as slices of the input
+// with escapes left in (glTF names and URIs need only ASCII; URIs with
+// escapes are refused).
+enum { BR__J_NULL, BR__J_BOOL, BR__J_NUM, BR__J_STR, BR__J_ARR, BR__J_OBJ };
+typedef struct { int32_t type, first, next, count; br_str s; double num; } br__jv;
+typedef struct { br__jv *v; int32_t n, cap; b32 bad; } br__json;
+
+#define BR__JSON_DEPTH 64
+
+static b32 br__jspace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+static double br__jnum(char const *p, iz n, iz *used)
+{
+    iz i = 0;
+    double sign = 1, v = 0;
+    if (i < n && p[i] == '-') { sign = -1; i++; }
+    if (i >= n || p[i] < '0' || p[i] > '9') { *used = 0; return 0; }
+    while (i < n && p[i] >= '0' && p[i] <= '9') v = v * 10 + (p[i++] - '0');
+    if (i < n && p[i] == '.') {
+        i++;
+        double f = 0.1;
+        while (i < n && p[i] >= '0' && p[i] <= '9') { v += (p[i++] - '0') * f; f *= 0.1; }
+    }
+    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
+        i++;
+        int es = 1, ex = 0;
+        if (i < n && (p[i] == '+' || p[i] == '-')) es = p[i++] == '-' ? -1 : 1;
+        while (i < n && p[i] >= '0' && p[i] <= '9') { if (ex < 400) ex = ex * 10 + (p[i] - '0'); i++; }
+        double m = 1;
+        for (int k = 0; k < ex && k < 400; k++) m *= 10;
+        v = es > 0 ? v * m : v / m;
+    }
+    *used = i;
+    return sign * v;
+}
+
+static int32_t br__jnew(br__json *j, int32_t type)
+{
+    if (j->n >= j->cap) { j->bad = 1; return -1; }
+    br__jv *v = &j->v[j->n];
+    memset(v, 0, sizeof *v);
+    v->type = type;
+    v->first = v->next = -1;
+    return j->n++;
+}
+
+// Parses text into j (values from the arena). Returns the root or -1.
+static int32_t br__json_parse(br_arena *a, br_str t, br__json *j)
+{
+    j->cap = (int32_t)BR__MIN(t.len / 2 + 16, 1 << 24);
+    j->v = BR__NEW(a, br__jv, j->cap);
+    j->n = 0;
+    j->bad = 0;
+    if (!j->v) return -1;
+    int32_t stack[BR__JSON_DEPTH], last[BR__JSON_DEPTH];
+    int32_t depth = 0, root = -1;
+    b32 want_key = 0, after_key = 0;
+    int32_t key = -1;
+    char const *p = t.data;
+    iz n = t.len, i = 0;
+    for (;;) {
+        while (i < n && br__jspace(p[i])) i++;
+        if (i >= n) break;
+        char c = p[i];
+        int32_t parent = depth ? stack[depth - 1] : -1;
+        b32 inobj = parent >= 0 && j->v[parent].type == BR__J_OBJ;
+        if (c == '}' || c == ']') {
+            if (!depth || (c == '}') != inobj || after_key) return -1;
+            depth--;
+            i++;
+            want_key = 0;
+            if (!depth) { while (i < n && br__jspace(p[i])) i++; return i == n ? root : -1; }
+            continue;
+        }
+        if (c == ',') {
+            if (!depth || last[depth - 1] < 0 || after_key) return -1;
+            i++;
+            want_key = inobj;
+            continue;
+        }
+        if (c == ':') {
+            if (!after_key) return -1;
+            i++;
+            after_key = 0;
+            continue;
+        }
+        // a value (or, in an object, a key)
+        int32_t v = -1;
+        if (inobj && !after_key && key < 0) {
+            if (c != '"') return -1;
+        }
+        if (c == '"') {
+            iz k = i + 1;
+            while (k < n && p[k] != '"') { if (p[k] == '\\') k++; k++; }
+            if (k >= n) return -1;
+            br_str s = {p + i + 1, k - i - 1};
+            i = k + 1;
+            if (inobj && key < 0) {
+                v = br__jnew(j, BR__J_STR);
+                if (v < 0) return -1;
+                j->v[v].s = s;
+                key = v;
+                after_key = 1;
+                continue;
+            }
+            v = br__jnew(j, BR__J_STR);
+            if (v < 0) return -1;
+            j->v[v].s = s;
+        } else if (c == '{' || c == '[') {
+            if (depth >= BR__JSON_DEPTH) return -1;
+            v = br__jnew(j, c == '{' ? BR__J_OBJ : BR__J_ARR);
+            if (v < 0) return -1;
+            i++;
+        } else if (c == 't' && n - i >= 4 && !memcmp(p + i, "true", 4)) {
+            v = br__jnew(j, BR__J_BOOL); if (v < 0) return -1; j->v[v].num = 1; i += 4;
+        } else if (c == 'f' && n - i >= 5 && !memcmp(p + i, "false", 5)) {
+            v = br__jnew(j, BR__J_BOOL); if (v < 0) return -1; i += 5;
+        } else if (c == 'n' && n - i >= 4 && !memcmp(p + i, "null", 4)) {
+            v = br__jnew(j, BR__J_NULL); if (v < 0) return -1; i += 4;
+        } else {
+            iz used;
+            double d = br__jnum(p + i, n - i, &used);
+            if (!used) return -1;
+            v = br__jnew(j, BR__J_NUM);
+            if (v < 0) return -1;
+            j->v[v].num = d;
+            i += used;
+        }
+        if (want_key && !inobj) return -1;
+        // link into the parent (objects: key then value, as siblings)
+        if (parent < 0) {
+            if (root >= 0) return -1;
+            root = v;
+        } else {
+            int32_t first = inobj ? key : v;
+            if (inobj) j->v[key].next = v;
+            if (last[depth - 1] < 0) j->v[parent].first = first;
+            else j->v[last[depth - 1]].next = first;
+            last[depth - 1] = v;
+            j->v[parent].count++;
+            key = -1;
+        }
+        want_key = 0;
+        if (j->v[v].type == BR__J_OBJ || j->v[v].type == BR__J_ARR) {
+            stack[depth] = v;
+            last[depth] = -1;
+            depth++;
+        } else if (!depth) {
+            while (i < n && br__jspace(p[i])) i++;
+            return i == n ? root : -1;
+        }
+    }
+    return -1;
+}
+
+static int32_t br__jget(br__json const *j, int32_t obj, char const *k)
+{
+    if (obj < 0 || j->v[obj].type != BR__J_OBJ) return -1;
+    for (int32_t c = j->v[obj].first; c >= 0; c = j->v[j->v[c].next].next)
+        if (br__streq(j->v[c].s, k)) return j->v[c].next;
+    return -1;
+}
+
+static int32_t br__jat(br__json const *j, int32_t arr, int32_t i)
+{
+    if (arr < 0 || j->v[arr].type != BR__J_ARR || i < 0 || i >= j->v[arr].count) return -1;
+    int32_t c = j->v[arr].first;
+    while (c >= 0 && i--) c = j->v[c].next;
+    return c;
+}
+
+static double br__jnumv(br__json const *j, int32_t v, double def)
+{
+    return v >= 0 && (j->v[v].type == BR__J_NUM || j->v[v].type == BR__J_BOOL) ? j->v[v].num : def;
+}
+
+static double br__jf(br__json const *j, int32_t obj, char const *k, double def) { return br__jnumv(j, br__jget(j, obj, k), def); }
+
+// An integer member, or def; -2 when present but not a small integer.
+static int32_t br__ji(br__json const *j, int32_t obj, char const *k, int32_t def)
+{
+    int32_t v = br__jget(j, obj, k);
+    if (v < 0) return def;
+    double d = br__jnumv(j, v, -1e300);
+    if (d != floor(d) || d < -1 || d > 1e9) return -2;
+    return (int32_t)d;
+}
+
+static br_str br__js(br__json const *j, int32_t obj, char const *k)
+{
+    int32_t v = br__jget(j, obj, k);
+    br_str z = {0, 0};
+    return v >= 0 && j->v[v].type == BR__J_STR ? j->v[v].s : z;
+}
+
+static int32_t br__jcount(br__json const *j, int32_t arr)
+{
+    return arr >= 0 && j->v[arr].type == BR__J_ARR ? j->v[arr].count : 0;
+}
+
+static iz br__b64(char const *s, iz n, uint8_t *out)
+{
+    uint32_t acc = 0;
+    int bits = 0;
+    iz o = 0;
+    for (iz i = 0; i < n; i++) {
+        char c = s[i];
+        int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+              : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (c == '=') break;
+        if (v < 0) return -1;
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out[o++] = (uint8_t)(acc >> bits); }
+    }
+    return o;
+}
+
+typedef struct {
+    br_engine *e;
+    br_arena *a;
+    br__json j;
+    int32_t root;
+    br_gltfio const *io;
+    br_str *bufs;
+    int32_t nbufs;
+    br_tex *tex[2];   // per glTF texture: linear, sRGB
+    int32_t ntex;
+    br_mat *mats;
+    int32_t nmats;
+    struct { br_mesh mesh; int32_t mat; } **prims;
+    int32_t *nprims;
+    int32_t nmeshes;
+    br_node *nodes;
+    int32_t nnodes;
+    b32 bad;
+} br__gl_tf;
+
+static void br__tfbad(br__gl_tf *g, char const *why)
+{
+    if (!g->bad) br__diag(g->e, BR_D_GLTF, why);
+    g->bad = 1;
+}
+
+static b32 br__tf_buffers(br__gl_tf *g, br_str bin)
+{
+    int32_t arr = br__jget(&g->j, g->root, "buffers");
+    g->nbufs = br__jcount(&g->j, arr);
+    if (g->nbufs > 4096) { br__tfbad(g, "glTF: too many buffers"); return 0; }
+    g->bufs = BR__NEW(g->a, br_str, g->nbufs + 1);
+    if (!g->bufs) return 0;
+    for (int32_t i = 0; i < g->nbufs; i++) {
+        int32_t b = br__jat(&g->j, arr, i);
+        double len = br__jf(&g->j, b, "byteLength", -1);
+        br_str uri = br__js(&g->j, b, "uri");
+        br_str data = {0, 0};
+        if (!uri.len) {
+            if (i == 0) data = bin;
+        } else if (uri.len > 5 && !memcmp(uri.data, "data:", 5)) {
+            iz k = 0;
+            while (k < uri.len && uri.data[k] != ',') k++;
+            if (k < uri.len) {
+                uint8_t *o = (uint8_t *)br_alloc(g->a, uri.len, 1);
+                iz on = o ? br__b64(uri.data + k + 1, uri.len - k - 1, o) : -1;
+                if (on >= 0) { data.data = (char const *)o; data.len = on; }
+            }
+        } else if (g->io && g->io->fetch) {
+            if (!g->io->fetch(g->io->ctx, uri, g->a, &data)) { data.data = 0; data.len = 0; }
+        }
+        if (!data.data || len < 0 || len > (double)data.len) {
+            br__tfbad(g, "glTF: a buffer is missing or shorter than its byteLength");
+            return 0;
+        }
+        data.len = (iz)len;
+        g->bufs[i] = data;
+    }
+    return 1;
+}
+
+// A view's bytes: its buffer slice, checked.
+static b32 br__tf_view(br__gl_tf *g, int32_t vi, br_str *out, int32_t *stride)
+{
+    int32_t v = br__jat(&g->j, br__jget(&g->j, g->root, "bufferViews"), vi);
+    if (v < 0) return 0;
+    int32_t b = br__ji(&g->j, v, "buffer", -1);
+    double off = br__jf(&g->j, v, "byteOffset", 0), len = br__jf(&g->j, v, "byteLength", -1);
+    if (b < 0 || b >= g->nbufs || off < 0 || len < 0 || off + len > (double)g->bufs[b].len) return 0;
+    out->data = g->bufs[b].data + (iz)off;
+    out->len = (iz)len;
+    *stride = br__ji(&g->j, v, "byteStride", 0);
+    return *stride >= 0 && *stride <= 252;
+}
+
+// An accessor's elements as floats (normalized integers to [0,1] or
+// [-1,1]), ncomp each; count returned, -1 on error.
+static int32_t br__tf_acc(br__gl_tf *g, int32_t ai, int32_t want, float **out, uint32_t **outi)
+{
+    int32_t acc = br__jat(&g->j, br__jget(&g->j, g->root, "accessors"), ai);
+    if (acc < 0) return -1;
+    int32_t ct = br__ji(&g->j, acc, "componentType", -1), count = br__ji(&g->j, acc, "count", -1);
+    br_str type = br__js(&g->j, acc, "type");
+    int32_t nc = br__streq(type, "SCALAR") ? 1 : br__streq(type, "VEC2") ? 2 : br__streq(type, "VEC3") ? 3
+               : br__streq(type, "VEC4") ? 4 : br__streq(type, "MAT4") ? 16 : 0;
+    int32_t cs = ct == 5120 || ct == 5121 ? 1 : ct == 5122 || ct == 5123 ? 2 : ct == 5125 || ct == 5126 ? 4 : 0;
+    if (!nc || !cs || count < 0 || count > (1 << 26) || (want && nc != want)) return -1;
+    if (br__jget(&g->j, acc, "sparse") >= 0) return -1;
+    b32 norm = br__jf(&g->j, acc, "normalized", 0) != 0;
+    int32_t bv = br__ji(&g->j, acc, "bufferView", -1);
+    br_str view = {0, 0};
+    int32_t stride = 0;
+    if (bv < 0) {
+        if (bv == -2) return -1;   // absent: zeros
+    } else if (!br__tf_view(g, bv, &view, &stride)) {
+        return -1;
+    }
+    double off = br__jf(&g->j, acc, "byteOffset", 0);
+    iz esize = (iz)nc * cs, st = stride ? stride : esize;
+    if (off < 0 || (count > 0 && bv >= 0 && (iz)off + st * (count - 1) + esize > view.len)) return -1;
+    float *f = outi ? 0 : BR__NEW(g->a, float, (iz)count * nc + 1);
+    uint32_t *u = outi ? BR__NEW(g->a, uint32_t, (iz)count * nc + 1) : 0;
+    if (!f && !u) return -1;
+    for (int32_t i = 0; i < count && bv >= 0; i++) {
+        uint8_t const *p = (uint8_t const *)view.data + (iz)off + st * i;
+        for (int32_t k = 0; k < nc; k++, p += cs) {
+            double v;
+            switch (ct) {
+            case 5120: { int8_t x = (int8_t)p[0]; v = norm ? BR__MAX(x / 127.0, -1.0) : x; break; }
+            case 5121: v = norm ? p[0] / 255.0 : p[0]; break;
+            case 5122: { int16_t x = (int16_t)(p[0] | p[1] << 8); v = norm ? BR__MAX(x / 32767.0, -1.0) : x; break; }
+            case 5123: { uint16_t x = (uint16_t)(p[0] | p[1] << 8); v = norm ? x / 65535.0 : x; break; }
+            case 5125: { uint32_t x = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; v = x; break; }
+            default: { float x; memcpy(&x, p, 4); v = x; break; }
+            }
+            if (u) u[(iz)i * nc + k] = v >= 0 && v < 4294967296.0 ? (uint32_t)v : 0xffffffffu;
+            else f[(iz)i * nc + k] = (float)v;
+        }
+    }
+    if (out) *out = f;
+    if (outi) *outi = u;
+    return count;
+}
+
+static br_tex br__tf_tex(br__gl_tf *g, int32_t info, b32 srgb)
+{
+    br_tex none = {0};
+    int32_t ti = br__ji(&g->j, info, "index", -1);
+    if (ti < 0 || ti >= g->ntex) return none;
+    if (g->tex[srgb][ti].id) return g->tex[srgb][ti];
+    int32_t t = br__jat(&g->j, br__jget(&g->j, g->root, "textures"), ti);
+    int32_t ii = br__ji(&g->j, t, "source", -1);
+    int32_t im = br__jat(&g->j, br__jget(&g->j, g->root, "images"), ii);
+    if (im < 0 || !g->io || !g->io->decode) return none;
+    br_mark mk = br_save(g->a);
+    br_str bytes = {0, 0};
+    br_str uri = br__js(&g->j, im, "uri");
+    int32_t bv = br__ji(&g->j, im, "bufferView", -1);
+    int32_t stride;
+    if (bv >= 0) br__tf_view(g, bv, &bytes, &stride);
+    else if (uri.len > 5 && !memcmp(uri.data, "data:", 5)) {
+        iz k = 0;
+        while (k < uri.len && uri.data[k] != ',') k++;
+        uint8_t *o = (uint8_t *)br_alloc(g->a, uri.len, 1);
+        iz on = o && k < uri.len ? br__b64(uri.data + k + 1, uri.len - k - 1, o) : -1;
+        if (on > 0) { bytes.data = (char const *)o; bytes.len = on; }
+    } else if (uri.len && g->io->fetch) {
+        if (!g->io->fetch(g->io->ctx, uri, g->a, &bytes)) bytes.len = 0;
+    }
+    br_texdata td;
+    memset(&td, 0, sizeof td);
+    if (bytes.len > 0 && g->io->decode(g->io->ctx, bytes, g->a, &td)) {
+        td.srgb = srgb;
+        g->tex[srgb][ti] = br_tex_make(g->e, &td);
+    } else {
+        br__diag(g->e, BR_D_IMAGE, "glTF: an image could not be read or decoded");
+    }
+    br_reset(g->a, mk);
+    return g->tex[srgb][ti];
+}
+
+static void br__tf_materials(br__gl_tf *g)
+{
+    int32_t arr = br__jget(&g->j, g->root, "materials");
+    g->nmats = BR__MIN(br__jcount(&g->j, arr), 65535);
+    g->mats = BR__NEW(g->a, br_mat, g->nmats + 1);
+    if (!g->mats) { g->nmats = 0; return; }
+    for (int32_t i = 0; i < g->nmats; i++) {
+        int32_t m = br__jat(&g->j, arr, i);
+        br_matdesc d = br_matdefaults();
+        int32_t pbr = br__jget(&g->j, m, "pbrMetallicRoughness");
+        int32_t bc = br__jget(&g->j, pbr, "baseColorFactor");
+        if (br__jcount(&g->j, bc) == 4)
+            d.color = br__v4((float)br__jnumv(&g->j, br__jat(&g->j, bc, 0), 1), (float)br__jnumv(&g->j, br__jat(&g->j, bc, 1), 1),
+                             (float)br__jnumv(&g->j, br__jat(&g->j, bc, 2), 1), (float)br__jnumv(&g->j, br__jat(&g->j, bc, 3), 1));
+        d.metallic = (float)br__jf(&g->j, pbr, "metallicFactor", 1);
+        d.roughness = (float)br__jf(&g->j, pbr, "roughnessFactor", 1);
+        d.color_tex = br__tf_tex(g, br__jget(&g->j, pbr, "baseColorTexture"), 1);
+        d.mr_tex = br__tf_tex(g, br__jget(&g->j, pbr, "metallicRoughnessTexture"), 0);
+        int32_t nt = br__jget(&g->j, m, "normalTexture");
+        d.normal_tex = br__tf_tex(g, nt, 0);
+        d.normal_scale = (float)br__jf(&g->j, nt, "scale", 1);
+        int32_t ot = br__jget(&g->j, m, "occlusionTexture");
+        d.occlusion_tex = br__tf_tex(g, ot, 0);
+        d.occlusion_strength = (float)br__jf(&g->j, ot, "strength", 1);
+        d.emissive_tex = br__tf_tex(g, br__jget(&g->j, m, "emissiveTexture"), 1);
+        int32_t ef = br__jget(&g->j, m, "emissiveFactor");
+        if (br__jcount(&g->j, ef) == 3)
+            d.emissive = br__v3((float)br__jnumv(&g->j, br__jat(&g->j, ef, 0), 0), (float)br__jnumv(&g->j, br__jat(&g->j, ef, 1), 0),
+                                (float)br__jnumv(&g->j, br__jat(&g->j, ef, 2), 0));
+        else if (d.emissive_tex.id) d.emissive = br__v3(1, 1, 1);
+        int32_t ext = br__jget(&g->j, m, "extensions");
+        d.emissive_strength = (float)br__jf(&g->j, br__jget(&g->j, ext, "KHR_materials_emissive_strength"), "emissiveStrength", 1);
+        if (br__jget(&g->j, ext, "KHR_materials_unlit") >= 0) d.flags |= BR_MAT_UNLIT;
+        br_str am = br__js(&g->j, m, "alphaMode");
+        d.alpha = br__streq(am, "MASK") ? BR_MASK : br__streq(am, "BLEND") ? BR_BLEND : BR_OPAQUE;
+        d.alpha_cutoff = (float)br__jf(&g->j, m, "alphaCutoff", 0.5);
+        if (br__jf(&g->j, m, "doubleSided", 0) != 0) d.flags |= BR_MAT_DOUBLE_SIDED;
+        g->mats[i] = br_material(g->e, &d);
+    }
+}
+
+static uint32_t br__lin_to_srgb8(float c)
+{
+    c = BR__CLAMP(c, 0.0f, 1.0f);
+    c = c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1 / 2.4f) - 0.055f;
+    return (uint32_t)(c * 255 + 0.5f);
+}
+
+static void br__tf_meshes(br__gl_tf *g)
+{
+    int32_t arr = br__jget(&g->j, g->root, "meshes");
+    g->nmeshes = BR__MIN(br__jcount(&g->j, arr), 65535);
+    g->prims = (void *)BR__NEW(g->a, void *, g->nmeshes + 1);
+    g->nprims = BR__NEW(g->a, int32_t, g->nmeshes + 1);
+    if (!g->prims || !g->nprims) { g->nmeshes = 0; return; }
+    for (int32_t i = 0; i < g->nmeshes; i++) {
+        int32_t pa = br__jget(&g->j, br__jat(&g->j, arr, i), "primitives");
+        int32_t np = BR__MIN(br__jcount(&g->j, pa), 1024);
+        g->prims[i] = (void *)BR__NEW(g->a, char, (iz)np * 8 + 8);
+        if (!g->prims[i]) continue;
+        for (int32_t k = 0; k < np; k++) {
+            int32_t pr = br__jat(&g->j, pa, k);
+            int32_t mode = br__ji(&g->j, pr, "mode", 4);
+            if (mode != 4 && mode != 1) continue;
+            int32_t at = br__jget(&g->j, pr, "attributes");
+            br_mark mk = br_save(g->a);
+            float *pos = 0, *nrm = 0, *tan = 0, *uv = 0, *col = 0;
+            uint32_t *idx = 0;
+            int32_t nv = br__tf_acc(g, br__ji(&g->j, at, "POSITION", -1), 3, &pos, 0);
+            if (nv <= 0) { br_reset(g->a, mk); continue; }
+            int32_t a2;
+            if ((a2 = br__ji(&g->j, at, "NORMAL", -1)) >= 0 && br__tf_acc(g, a2, 3, &nrm, 0) != nv) nrm = 0;
+            if ((a2 = br__ji(&g->j, at, "TANGENT", -1)) >= 0 && br__tf_acc(g, a2, 4, &tan, 0) != nv) tan = 0;
+            if ((a2 = br__ji(&g->j, at, "TEXCOORD_0", -1)) >= 0 && br__tf_acc(g, a2, 2, &uv, 0) != nv) uv = 0;
+            uint32_t *colors = 0;
+            if ((a2 = br__ji(&g->j, at, "COLOR_0", -1)) >= 0) {
+                int32_t acc = br__jat(&g->j, br__jget(&g->j, g->root, "accessors"), a2);
+                int32_t nc = br__streq(br__js(&g->j, acc, "type"), "VEC3") ? 3 : 4;
+                if (br__tf_acc(g, a2, nc, &col, 0) == nv && (colors = BR__NEW(g->a, uint32_t, nv))) {
+                    for (int32_t v = 0; v < nv; v++) {
+                        float const *c = col + (iz)v * nc;
+                        uint32_t al = nc == 4 ? (uint32_t)(BR__CLAMP(c[3], 0.0f, 1.0f) * 255 + 0.5f) : 255;
+                        colors[v] = br__lin_to_srgb8(c[0]) | br__lin_to_srgb8(c[1]) << 8 | br__lin_to_srgb8(c[2]) << 16 | al << 24;
+                    }
+                }
+            }
+            int32_t ni = 0, ia = br__ji(&g->j, pr, "indices", -1);
+            if (ia >= 0) {
+                ni = br__tf_acc(g, ia, 1, 0, &idx);
+                if (ni < 0) { br_reset(g->a, mk); br__tfbad(g, "glTF: bad index accessor"); continue; }
+            }
+            br_meshdata md;
+            memset(&md, 0, sizeof md);
+            md.positions = (br_v3 const *)pos;
+            md.normals = (br_v3 const *)nrm;
+            md.tangents = (br_v4 const *)tan;
+            md.uvs = (br_v2 const *)uv;
+            md.colors = colors;
+            md.nvertices = nv;
+            md.indices = idx;
+            md.nindices = ni;
+            md.flags = mode == 1 ? BR_MESH_LINES : 0;
+            br_mesh m = br_mesh_make(g->e, &md);
+            br_reset(g->a, mk);
+            if (!m.id) continue;
+            int32_t mi = br__ji(&g->j, pr, "material", -1);
+            int32_t *slot = (int32_t *)((char *)g->prims[i] + (iz)g->nprims[i] * 8);
+            br_mesh *ms = (br_mesh *)slot;
+            *ms = m;
+            slot[1] = mi >= 0 && mi < g->nmats ? mi : -1;
+            g->nprims[i]++;
+        }
+    }
+}
+
+int32_t br_gltf_load(br_engine *e, br_arena *scratch, br_str data, br_gltfio const *io, br_gltf *out)
+{
+    if (!e || !scratch || !out || !data.data) return 0;
+    memset(out, 0, sizeof *out);
+    br__gl_tf g;
+    memset(&g, 0, sizeof g);
+    g.e = e;
+    g.a = scratch;
+    g.io = io;
+    br_str json = data, bin = {0, 0};
+    uint8_t const *p = (uint8_t const *)data.data;
+    if (data.len >= 12 && !memcmp(p, "glTF", 4)) {
+        uint32_t ver = (uint32_t)p[4] | (uint32_t)p[5] << 8, len = (uint32_t)p[8] | (uint32_t)p[9] << 8 | (uint32_t)p[10] << 16 | (uint32_t)p[11] << 24;
+        if (ver != 2 || len > (uint32_t)data.len || data.len < 20) { br__tfbad(&g, "glTF: bad GLB header"); return 0; }
+        json.len = 0;
+        for (iz at = 12; at + 8 <= (iz)len;) {
+            uint32_t cl = (uint32_t)p[at] | (uint32_t)p[at + 1] << 8 | (uint32_t)p[at + 2] << 16 | (uint32_t)p[at + 3] << 24;
+            if (cl > (uint32_t)(len - at - 8)) break;
+            if (!memcmp(p + at + 4, "JSON", 4) && !json.len) { json.data = (char const *)p + at + 8; json.len = cl; }
+            else if (!memcmp(p + at + 4, "BIN\0", 4) && !bin.len) { bin.data = (char const *)p + at + 8; bin.len = cl; }
+            at += 8 + (iz)((cl + 3) & ~3u);
+        }
+    }
+    g.root = br__json_parse(scratch, json, &g.j);
+    if (g.root < 0 || g.j.v[g.root].type != BR__J_OBJ) { br__tfbad(&g, "glTF: the JSON does not parse"); return 0; }
+    if (!br__tf_buffers(&g, bin)) return 0;
+    g.ntex = BR__MIN(br__jcount(&g.j, br__jget(&g.j, g.root, "textures")), 65535);
+    g.tex[0] = BR__NEW(scratch, br_tex, g.ntex + 1);
+    g.tex[1] = BR__NEW(scratch, br_tex, g.ntex + 1);
+    if (!g.tex[0] || !g.tex[1]) return 0;
+    br__tf_materials(&g);
+    br__tf_meshes(&g);
+    // nodes: each made once, children linked by an explicit stack from
+    // the scene's roots; a node reached twice (a cycle or a shared child)
+    // is refused
+    int32_t narr = br__jget(&g.j, g.root, "nodes");
+    g.nnodes = BR__MIN(br__jcount(&g.j, narr), 1 << 20);
+    g.nodes = BR__NEW(scratch, br_node, g.nnodes + 1);
+    int32_t *jn = BR__NEW(scratch, int32_t, g.nnodes + 1);   // json value of node i
+    int32_t *stack = BR__NEW(scratch, int32_t, 2 * g.nnodes + 2);
+    if (!g.nodes || !jn || !stack) return 0;
+    for (int32_t i = 0, c = g.j.v[narr >= 0 ? narr : 0].first; i < g.nnodes && c >= 0; i++, c = g.j.v[c].next) jn[i] = c;
+    out->root = br_node_make(e, 0);
+    int32_t scenes = br__jget(&g.j, g.root, "scenes");
+    int32_t sc = br__jat(&g.j, scenes, BR__MAX(br__ji(&g.j, g.root, "scene", 0), 0));
+    int32_t roots = br__jget(&g.j, sc, "nodes");
+    int32_t top = 0;
+    for (int32_t r = br__jcount(&g.j, roots) - 1; r >= 0; r--) {
+        int32_t ni = (int32_t)br__jnumv(&g.j, br__jat(&g.j, roots, r), -1);
+        if (ni >= 0 && ni < g.nnodes && top < 2 * g.nnodes) { stack[top++] = ni; stack[top++] = -1; }
+    }
+    if (sc < 0) for (int32_t i = g.nnodes - 1; i >= 0; i--) { stack[top++] = i; stack[top++] = -1; }   // no scene: all (roots only made once)
+    int32_t made = 0;
+    while (top > 0) {
+        int32_t parent = stack[--top], ni = stack[--top];
+        if (g.nodes[ni].id) continue;   // seen
+        int32_t jv = jn[ni];
+        br_nodedesc d;
+        memset(&d, 0, sizeof d);
+        d.parent = parent >= 0 ? g.nodes[parent] : out->root;
+        int32_t t = br__jget(&g.j, jv, "translation"), rr = br__jget(&g.j, jv, "rotation"), s = br__jget(&g.j, jv, "scale"), mm = br__jget(&g.j, jv, "matrix");
+        if (br__jcount(&g.j, t) == 3) d.position = br__v3((float)br__jnumv(&g.j, br__jat(&g.j, t, 0), 0), (float)br__jnumv(&g.j, br__jat(&g.j, t, 1), 0), (float)br__jnumv(&g.j, br__jat(&g.j, t, 2), 0));
+        if (br__jcount(&g.j, rr) == 4) d.rotation = br__v4((float)br__jnumv(&g.j, br__jat(&g.j, rr, 0), 0), (float)br__jnumv(&g.j, br__jat(&g.j, rr, 1), 0), (float)br__jnumv(&g.j, br__jat(&g.j, rr, 2), 0), (float)br__jnumv(&g.j, br__jat(&g.j, rr, 3), 1));
+        if (br__jcount(&g.j, s) == 3) d.scale = br__v3((float)br__jnumv(&g.j, br__jat(&g.j, s, 0), 1), (float)br__jnumv(&g.j, br__jat(&g.j, s, 1), 1), (float)br__jnumv(&g.j, br__jat(&g.j, s, 2), 1));
+        if (br__jcount(&g.j, mm) == 16) {
+            float m[16];
+            for (int k = 0; k < 16; k++) m[k] = (float)br__jnumv(&g.j, br__jat(&g.j, mm, k), 0);
+            br_v3 c0 = br__v3(m[0], m[1], m[2]), c1 = br__v3(m[4], m[5], m[6]), c2 = br__v3(m[8], m[9], m[10]);
+            float sx = br__len(c0), sy = br__len(c1), sz = br__len(c2);
+            if (br__dot(br__cross(c0, c1), c2) < 0) sx = -sx;
+            d.position = br__v3(m[12], m[13], m[14]);
+            d.scale = br__v3(sx, sy, sz);
+            if (sx != 0 && sy != 0 && sz != 0)
+                d.rotation = br_look_rotation(br__mul(c2, -1 / sz), br__mul(c1, 1 / sy));
+        }
+        int32_t mi = br__ji(&g.j, jv, "mesh", -1);
+        b32 one = mi >= 0 && mi < g.nmeshes && g.nprims[mi] == 1;
+        if (one) {
+            int32_t *slot = (int32_t *)g.prims[mi];
+            d.mesh = *(br_mesh *)slot;
+            if (slot[1] >= 0) d.mat = g.mats[slot[1]];
+        }
+        g.nodes[ni] = br_node_make(e, &d);
+        if (!g.nodes[ni].id) { br__tfbad(&g, "glTF: out of nodes"); break; }
+        made++;
+        if (mi >= 0 && mi < g.nmeshes && !one) {
+            for (int32_t k = 0; k < g.nprims[mi]; k++) {
+                int32_t *slot = (int32_t *)((char *)g.prims[mi] + (iz)k * 8);
+                br_nodedesc pd;
+                memset(&pd, 0, sizeof pd);
+                pd.parent = g.nodes[ni];
+                pd.mesh = *(br_mesh *)slot;
+                if (slot[1] >= 0) pd.mat = g.mats[slot[1]];
+                br_node_make(e, &pd);
+            }
+        }
+        int32_t ch = br__jget(&g.j, jv, "children");
+        for (int32_t c = br__jcount(&g.j, ch) - 1; c >= 0; c--) {
+            int32_t ci = (int32_t)br__jnumv(&g.j, br__jat(&g.j, ch, c), -1);
+            if (ci < 0 || ci >= g.nnodes || g.nodes[ci].id) continue;
+            if (top + 2 > 2 * g.nnodes + 2) break;
+            stack[top++] = ci;
+            stack[top++] = ni;
+        }
+    }
+    // animations: translation, rotation and scale channels, as paths
+    int32_t anims = br__jget(&g.j, g.root, "animations");
+    int32_t na = BR__MIN(br__jcount(&g.j, anims), 256);
+    out->anims = BR__NEW(scratch, br_anim, na + 1);
+    for (int32_t ai = 0; ai < na && out->anims; ai++) {
+        int32_t an = br__jat(&g.j, anims, ai), chans = br__jget(&g.j, an, "channels"), samps = br__jget(&g.j, an, "samplers");
+        int32_t nch = BR__MIN(br__jcount(&g.j, chans), 4096);
+        int32_t s = br__pool_take(&e->anims);
+        if (s < 0) { br__diag(e, BR_D_FULL, "glTF: too many animations"); break; }
+        br__anim *A = &e->animv[s];
+        A->ch = BR__NEW(e->arena, br__achan, nch + 1);
+        A->nch = 0;
+        A->length = 0;
+        for (int32_t c = 0; c < nch && A->ch; c++) {
+            int32_t cv = br__jat(&g.j, chans, c), tg = br__jget(&g.j, cv, "target");
+            int32_t node = br__ji(&g.j, tg, "node", -1), sp = br__jat(&g.j, samps, br__ji(&g.j, cv, "sampler", -1));
+            br_str path = br__js(&g.j, tg, "path");
+            int32_t chn = br__streq(path, "translation") ? BR_POS : br__streq(path, "rotation") ? BR_ROT : br__streq(path, "scale") ? BR_SCALE : -1;
+            if (chn < 0 || node < 0 || node >= g.nnodes || !g.nodes[node].id || sp < 0) continue;
+            br_str in = br__js(&g.j, sp, "interpolation");
+            int32_t interp = br__streq(in, "STEP") ? 1 : br__streq(in, "CUBICSPLINE") ? 2 : 0;
+            br_mark mk = br_save(scratch);
+            float *tm = 0, *val = 0;
+            int32_t nk = br__tf_acc(&g, br__ji(&g.j, sp, "input", -1), 1, &tm, 0);
+            int32_t comp = chn == BR_ROT ? 4 : 3;
+            int32_t nv = br__tf_acc(&g, br__ji(&g.j, sp, "output", -1), comp, &val, 0);
+            int32_t per = interp == 2 ? 3 : 1;
+            b32 ok = nk > 0 && nv == nk * per;
+            for (int32_t k = 1; ok && k < nk; k++) ok = tm[k] >= tm[k - 1];
+            int32_t stride = interp == 2 ? 12 : 4;
+            int32_t keys = ok ? br__keys_take(e, nk * (1 + stride)) : -1;
+            if (keys >= 0) {
+                float *dst = e->keys + keys;
+                float t0 = tm[0];
+                for (int32_t k = 0; k < nk; k++) dst[k] = tm[k] - BR__MIN(t0, 0.0f);
+                for (int32_t k = 0; k < nk * per; k++) {
+                    float *o = dst + nk + (iz)k * 4;
+                    for (int q = 0; q < 4; q++) o[q] = q < comp ? val[(iz)k * comp + q] : 0;
+                }
+                br__achan *ac = &A->ch[A->nch++];
+                ac->node = br__slot(&e->nodes, g.nodes[node].id);
+                ac->ch = chn;
+                ac->interp = interp;
+                ac->nkeys = nk;
+                ac->keys = keys;
+                A->length = BR__MAX(A->length, dst[nk - 1]);
+            }
+            br_reset(scratch, mk);
+        }
+        out->anims[out->nanims++].id = br__handle(&e->anims, s);
+    }
+    br_update(e, e->now);
+    br_node_bounds(e, out->root, &out->lo, &out->hi);
+    out->nnodes = made;
+    out->nmeshes = g.nmeshes;
+    out->nmaterials = g.nmats;
+    out->ntextures = g.ntex;
+    return !g.bad;
 }
 
 // ======================================================================
@@ -6519,6 +7214,334 @@ int32_t br_writepng(char const *path, int32_t w, int32_t h, uint8_t const *rgba)
     int32_t ok = br_writefile(path, s);
     free(b);
     return ok;
+}
+
+// Inflate (RFC 1951), puff-style: canonical Huffman codes decoded by
+// counts, every read bounds-checked, output into a buffer of known size.
+typedef struct {
+    uint8_t const *in;
+    iz inlen, inpos;
+    uint32_t bitbuf;
+    int32_t bitcnt;
+    uint8_t *out;
+    iz outlen, outpos;
+    b32 bad;
+} br__inf;
+
+static int32_t br__bits(br__inf *s, int32_t need)
+{
+    uint32_t v = s->bitbuf;
+    while (s->bitcnt < need) {
+        if (s->inpos >= s->inlen) { s->bad = 1; return 0; }
+        v |= (uint32_t)s->in[s->inpos++] << s->bitcnt;
+        s->bitcnt += 8;
+    }
+    s->bitbuf = v >> need;
+    s->bitcnt -= need;
+    return (int32_t)(v & ((1u << need) - 1));
+}
+
+typedef struct { int16_t count[16]; int16_t symbol[320]; } br__huff;
+
+static int32_t br__decode(br__inf *s, br__huff const *h)
+{
+    int32_t code = 0, first = 0, index = 0;
+    for (int len = 1; len < 16; len++) {
+        code |= br__bits(s, 1);
+        if (s->bad) return -1;
+        int32_t count = h->count[len];
+        if (code - count < first) return h->symbol[index + (code - first)];
+        index += count;
+        first += count;
+        first <<= 1;
+        code <<= 1;
+    }
+    s->bad = 1;
+    return -1;
+}
+
+// 0 when complete, >0 incomplete (allowed for single codes), <0 over-subscribed.
+static int32_t br__construct(br__huff *h, int16_t const *length, int32_t n)
+{
+    for (int len = 0; len < 16; len++) h->count[len] = 0;
+    for (int32_t s = 0; s < n; s++) h->count[length[s]]++;
+    if (h->count[0] == n) return 0;
+    int32_t left = 1;
+    for (int len = 1; len < 16; len++) {
+        left <<= 1;
+        left -= h->count[len];
+        if (left < 0) return left;
+    }
+    int16_t offs[16];
+    offs[1] = 0;
+    for (int len = 1; len < 15; len++) offs[len + 1] = (int16_t)(offs[len] + h->count[len]);
+    for (int32_t s = 0; s < n; s++)
+        if (length[s] != 0) h->symbol[offs[length[s]]++] = (int16_t)s;
+    return left;
+}
+
+static b32 br__codes(br__inf *s, br__huff const *lc, br__huff const *dc)
+{
+    static int16_t const lbase[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static int16_t const lext[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    static int16_t const dbase[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static int16_t const dext[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    for (;;) {
+        int32_t sym = br__decode(s, lc);
+        if (sym < 0 || s->bad) return 0;
+        if (sym < 256) {
+            if (s->outpos >= s->outlen) return 0;
+            s->out[s->outpos++] = (uint8_t)sym;
+        } else if (sym == 256) {
+            return 1;
+        } else {
+            sym -= 257;
+            if (sym >= 29) return 0;
+            int32_t len = lbase[sym] + br__bits(s, lext[sym]);
+            int32_t ds = br__decode(s, dc);
+            if (ds < 0 || ds >= 30 || s->bad) return 0;
+            iz dist = dbase[ds] + br__bits(s, dext[ds]);
+            if (s->bad || dist > s->outpos || len > s->outlen - s->outpos) return 0;
+            for (int32_t k = 0; k < len; k++, s->outpos++) s->out[s->outpos] = s->out[s->outpos - dist];
+        }
+    }
+}
+
+static b32 br__inflate(br__inf *s)
+{
+    br__huff lc, dc;
+    int16_t len[320];
+    int last;
+    do {
+        last = br__bits(s, 1);
+        int type = br__bits(s, 2);
+        if (s->bad) return 0;
+        if (type == 0) {
+            s->bitbuf = 0;
+            s->bitcnt = 0;
+            if (s->inpos + 4 > s->inlen) return 0;
+            iz n = s->in[s->inpos] | s->in[s->inpos + 1] << 8;
+            iz nn = s->in[s->inpos + 2] | s->in[s->inpos + 3] << 8;
+            s->inpos += 4;
+            if (n != (~nn & 0xffff) || n > s->inlen - s->inpos || n > s->outlen - s->outpos) return 0;
+            memcpy(s->out + s->outpos, s->in + s->inpos, (size_t)n);
+            s->outpos += n;
+            s->inpos += n;
+        } else if (type == 1) {
+            int32_t i = 0;
+            for (; i < 144; i++) len[i] = 8;
+            for (; i < 256; i++) len[i] = 9;
+            for (; i < 280; i++) len[i] = 7;
+            for (; i < 288; i++) len[i] = 8;
+            br__construct(&lc, len, 288);
+            for (i = 0; i < 30; i++) len[i] = 5;
+            br__construct(&dc, len, 30);
+            if (!br__codes(s, &lc, &dc)) return 0;
+        } else if (type == 2) {
+            static uint8_t const order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+            int32_t nlen = br__bits(s, 5) + 257, ndist = br__bits(s, 5) + 1, ncode = br__bits(s, 4) + 4;
+            if (s->bad || nlen > 286 || ndist > 30) return 0;
+            int32_t i = 0;
+            for (; i < ncode; i++) len[order[i]] = (int16_t)br__bits(s, 3);
+            for (; i < 19; i++) len[order[i]] = 0;
+            if (s->bad || br__construct(&lc, len, 19) != 0) return 0;
+            for (i = 0; i < nlen + ndist;) {
+                int32_t sym = br__decode(s, &lc);
+                if (sym < 0 || s->bad) return 0;
+                if (sym < 16) {
+                    len[i++] = (int16_t)sym;
+                } else {
+                    int16_t v = 0;
+                    int32_t rep;
+                    if (sym == 16) {
+                        if (i == 0) return 0;
+                        v = len[i - 1];
+                        rep = 3 + br__bits(s, 2);
+                    } else if (sym == 17) {
+                        rep = 3 + br__bits(s, 3);
+                    } else {
+                        rep = 11 + br__bits(s, 7);
+                    }
+                    if (s->bad || i + rep > nlen + ndist) return 0;
+                    while (rep--) len[i++] = v;
+                }
+            }
+            if (len[256] == 0) return 0;
+            int32_t e1 = br__construct(&lc, len, nlen);
+            if (e1 < 0 || (e1 > 0 && nlen - lc.count[0] != 1)) return 0;
+            int32_t e2 = br__construct(&dc, len + nlen, ndist);
+            if (e2 < 0 || (e2 > 0 && ndist - dc.count[0] != 1)) return 0;
+            if (!br__codes(s, &lc, &dc)) return 0;
+        } else {
+            return 0;
+        }
+    } while (!last);
+    return 1;
+}
+
+static uint32_t br__rd32(uint8_t const *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+
+int32_t br_png_decode(br_arena *a, br_str png, br_texdata *out)
+{
+    uint8_t const *p = (uint8_t const *)png.data;
+    iz n = png.len;
+    if (!a || !out || !p || n < 8 + 25 || memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return 0;
+    br_mark mk = br_save(a);
+    uint32_t w = 0, h = 0;
+    int depth = 0, ctype = 0, interlace = 0;
+    uint8_t pal[256][4];
+    int32_t npal = 0, haskey = 0;
+    uint16_t key[3] = {0, 0, 0};
+    memset(pal, 255, sizeof pal);
+    // the IDAT chunks, gathered
+    iz zcap = 0, zlen = 0;
+    uint32_t w0 = 0, h0 = 0;
+    for (iz at = 8; at + 12 <= n;) {
+        uint32_t len = br__rd32(p + at);
+        if (len > (uint32_t)(n - at - 12)) break;
+        if (!memcmp(p + at + 4, "IDAT", 4)) zcap += len;
+        if (!memcmp(p + at + 4, "IHDR", 4) && len >= 13) { w0 = br__rd32(p + at + 8); h0 = br__rd32(p + at + 12); }
+        at += 12 + (iz)len;
+    }
+    if (w0 == 0 || h0 == 0 || w0 > 16384 || h0 > 16384) return 0;
+    // the result first, kept; the work after it, given back at the end
+    uint8_t *rgba = (uint8_t *)br_alloc(a, (iz)w0 * h0 * 4, 16);
+    if (!rgba) return 0;
+    br_mark work = br_save(a);
+    uint8_t *z = (uint8_t *)br_alloc(a, zcap + 1, 1);
+    if (!z) { br_reset(a, mk); return 0; }
+    b32 seen_ihdr = 0;
+    for (iz at = 8; at + 12 <= n;) {
+        uint32_t len = br__rd32(p + at);
+        if (len > (uint32_t)(n - at - 12)) break;
+        uint8_t const *c = p + at + 8;
+        if (!memcmp(p + at + 4, "IHDR", 4) && len >= 13) {
+            w = br__rd32(c);
+            h = br__rd32(c + 4);
+            depth = c[8];
+            ctype = c[9];
+            interlace = c[12];
+            seen_ihdr = 1;
+        } else if (!memcmp(p + at + 4, "PLTE", 4)) {
+            npal = (int32_t)BR__MIN(len / 3, 256u);
+            for (int32_t i = 0; i < npal; i++) { pal[i][0] = c[3 * i]; pal[i][1] = c[3 * i + 1]; pal[i][2] = c[3 * i + 2]; }
+        } else if (!memcmp(p + at + 4, "tRNS", 4)) {
+            if (ctype == 3) for (uint32_t i = 0; i < len && i < 256; i++) pal[i][3] = c[i];
+            else if (ctype == 0 && len >= 2) { haskey = 1; key[0] = (uint16_t)(c[0] << 8 | c[1]); }
+            else if (ctype == 2 && len >= 6) { haskey = 1; for (int k = 0; k < 3; k++) key[k] = (uint16_t)(c[2 * k] << 8 | c[2 * k + 1]); }
+        } else if (!memcmp(p + at + 4, "IDAT", 4)) {
+            memcpy(z + zlen, c, len);
+            zlen += len;
+        } else if (!memcmp(p + at + 4, "IEND", 4)) {
+            break;
+        }
+        at += 12 + (iz)len;
+    }
+    int ch = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
+    b32 okdepth = depth == 8 || depth == 16 || (ctype == 3 && (depth == 1 || depth == 2 || depth == 4)) || (ctype == 0 && depth < 8 && depth > 0 && (depth & (depth - 1)) == 0);
+    if (!seen_ihdr || !ch || !okdepth || interlace || w != w0 || h != h0 || zlen < 2) {
+        br_reset(a, mk);
+        return 0;
+    }
+    iz bpp = ((iz)ch * depth + 7) / 8, stride = ((iz)w * ch * depth + 7) / 8;
+    iz rawlen = (stride + 1) * (iz)h;
+    uint8_t *raw = (uint8_t *)br_alloc(a, rawlen, 16);
+    if (!raw) { br_reset(a, mk); return 0; }
+    br__inf s;
+    memset(&s, 0, sizeof s);
+    s.in = z + 2;   // the zlib header (its check bits are not needed)
+    s.inlen = zlen - 2;
+    s.out = raw;
+    s.outlen = rawlen;
+    if ((z[0] & 15) != 8 || !br__inflate(&s) || s.outpos != rawlen) { br_reset(a, mk); return 0; }
+    // unfilter in place
+    for (uint32_t y = 0; y < h; y++) {
+        uint8_t *row = raw + (iz)y * (stride + 1), *cur = row + 1, *prev = y ? row - stride : 0;
+        int ft = row[0];
+        for (iz i = 0; i < stride; i++) {
+            int aa = i >= bpp ? cur[i - bpp] : 0, b = prev ? prev[i] : 0, c = (prev && i >= bpp) ? prev[i - bpp] : 0;
+            int v;
+            switch (ft) {
+            case 0: v = 0; break;
+            case 1: v = aa; break;
+            case 2: v = b; break;
+            case 3: v = (aa + b) / 2; break;
+            case 4: {
+                int pp = aa + b - c, pa = pp > aa ? pp - aa : aa - pp, pb = pp > b ? pp - b : b - pp, pc = pp > c ? pp - c : c - pp;
+                v = (pa <= pb && pa <= pc) ? aa : pb <= pc ? b : c;
+                break;
+            }
+            default: br_reset(a, mk); return 0;
+            }
+            cur[i] = (uint8_t)(cur[i] + v);
+        }
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        uint8_t const *row = raw + (iz)y * (stride + 1) + 1;
+        for (uint32_t x = 0; x < w; x++) {
+            uint8_t *o = rgba + ((iz)y * w + x) * 4;
+            uint16_t sv[4] = {0, 0, 0, 0};
+            if (depth < 8) {
+                int per = 8 / depth, sh = (int)(8 - depth * (int)(x % (uint32_t)per + 1));
+                int v = (row[x / (uint32_t)per] >> sh) & ((1 << depth) - 1);
+                if (ctype == 3) { memcpy(o, pal[v], 4); continue; }
+                sv[0] = (uint16_t)(v * 255 / ((1 << depth) - 1));
+                o[0] = o[1] = o[2] = (uint8_t)sv[0];
+                o[3] = haskey && v == key[0] ? 0 : 255;
+                continue;
+            }
+            for (int k = 0; k < ch; k++)
+                sv[k] = depth == 16 ? (uint16_t)(row[(x * (uint32_t)ch + (uint32_t)k) * 2] << 8 | row[(x * (uint32_t)ch + (uint32_t)k) * 2 + 1])
+                                    : row[x * (uint32_t)ch + (uint32_t)k];
+            int sh = depth == 16 ? 8 : 0;
+            switch (ctype) {
+            case 0: o[0] = o[1] = o[2] = (uint8_t)(sv[0] >> sh); o[3] = haskey && sv[0] == key[0] ? 0 : 255; break;
+            case 2: for (int k = 0; k < 3; k++) o[k] = (uint8_t)(sv[k] >> sh);
+                    o[3] = haskey && sv[0] == key[0] && sv[1] == key[1] && sv[2] == key[2] ? 0 : 255; break;
+            case 3: memcpy(o, pal[sv[0] & 255], 4); break;
+            case 4: o[0] = o[1] = o[2] = (uint8_t)(sv[0] >> sh); o[3] = (uint8_t)(sv[1] >> sh); break;
+            default: for (int k = 0; k < 4; k++) o[k] = (uint8_t)(sv[k] >> sh); break;
+            }
+        }
+    }
+    br_reset(a, work);
+    out->rgba = rgba;
+    out->width = (int32_t)w;
+    out->height = (int32_t)h;
+    out->srgb = 1;
+    return 1;
+}
+
+static int32_t br__hostfetch(void *ctx, br_str uri, br_arena *a, br_str *out)
+{
+    char path[4096];
+    char const *dir = (char const *)ctx;
+    iz dl = (iz)strlen(dir);
+    // files beside the model only: no absolute paths, no way up
+    if (uri.len <= 0 || uri.len + dl + 2 > (iz)sizeof path || uri.data[0] == '/') return 0;
+    for (iz i = 0; i + 1 < uri.len; i++) if (uri.data[i] == '.' && uri.data[i + 1] == '.') return 0;
+    for (iz i = 0; i < uri.len; i++) if (uri.data[i] == '%' || uri.data[i] == ':' || uri.data[i] == '\\') return 0;
+    memcpy(path, dir, (size_t)dl);
+    path[dl] = '/';
+    memcpy(path + dl + 1, uri.data, (size_t)uri.len);
+    path[dl + 1 + uri.len] = 0;
+    *out = br_readfile(a, path);
+    return out->data != 0;
+}
+
+static int32_t br__hostdecode(void *ctx, br_str bytes, br_arena *a, br_texdata *out)
+{
+    (void)ctx;
+    return br_png_decode(a, bytes, out);
+}
+
+br_gltfio br_hostgltf(char const *dir)
+{
+    br_gltfio io;
+    io.ctx = (void *)(dir ? dir : ".");
+    io.fetch = br__hostfetch;
+    io.decode = br__hostdecode;
+    return io;
 }
 #endif   // BRAYER_HOSTED
 

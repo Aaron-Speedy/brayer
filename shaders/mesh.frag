@@ -280,9 +280,13 @@ void main()
     // keep the normal facing the eye after maps and hooks
     if (dot(s.normal, s.view) < 0.0) s.normal = normalize(s.normal - s.view * (dot(s.normal, s.view) * 1.01));
     float alpha = s.color.a;
+    // Display colors (unlit) are shown exactly as given: in the HDR target
+    // alpha is the tone mapper's weight, 0 for them (see post.frag)
     vec3 c;
+    float lit = 1.0;
     if (s.unlit) {
-        c = s.color.rgb / max(u_env.z, 1e-6);
+        c = s.color.rgb;
+        lit = 0.0;
     } else {
         float ao = 1.0;
         if (u_misc.w > 0.0) {
@@ -294,11 +298,11 @@ void main()
     }
     c += s.emissive;
     c = br_apply_fog(c, s.world);
-    if (u_misc.y > 0.0) c = br_tonemap(c);   // direct: straight to the output
+    if (u_misc.y > 0.0 && lit > 0.0) c = br_tonemap(c);   // direct: straight to the output
 #ifdef BR_BLEND
     o_color = vec4(c * alpha, alpha);
 #else
-    o_color = vec4(c, 1.0);
+    o_color = vec4(c, lit);
 #endif
 #endif
 #endif

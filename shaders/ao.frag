@@ -46,7 +46,8 @@ void main()
         vec3 Q = br_vpos(su);
         float buried = Q.z - S.z;
         float range = smoothstep(0.0, 1.0, radius / max(abs(P.z - Q.z), 1e-4));
-        occ += smoothstep(0.02 * radius, 0.2 * radius, buried) * range;
+        float bias = 0.03 * radius + 0.002 * -P.z;
+        occ += smoothstep(bias, bias + 0.2 * radius, buried) * range;
     }
     o_color = vec4(pow(clamp(1.0 - occ / float(NS), 0.0, 1.0), 1.5), -P.z, 0.0, 1.0);
 }

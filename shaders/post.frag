@@ -11,9 +11,12 @@ uniform int u_has_outline;
 
 void main()
 {
-    vec3 c = textureLod(br_hdr, v_uv, 0.0).rgb;
+    vec4 h = textureLod(br_hdr, v_uv, 0.0);
+    vec3 c = h.rgb;
     if (u_has_bloom != 0) c = mix(c, textureLod(br_bloomtex, v_uv, 0.0).rgb * u_bloom.y, u_bloom.x);
-    c = br_tonemap(c);
+    // alpha: how much of the pixel is lit (tone mapped) rather than a
+    // display color (unlit things, lines, the background), shown as given
+    c = mix(h.rgb, br_tonemap(c), clamp(h.a, 0.0, 1.0));
     if (u_has_outline != 0) {
         vec2 px = u_viewport.zw;
         float m0 = textureLod(br_mask, v_uv, 0.0).r;

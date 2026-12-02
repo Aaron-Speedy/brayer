@@ -33,8 +33,6 @@ void main()
     if (ax.y < 1.0) { col = vec3(0.65, 0.12, 0.1); a = max(a, (1.0 - ax.y) * fade); }
     if (ax.x < 1.0) { col = vec3(0.1, 0.2, 0.7); a = max(a, (1.0 - ax.x) * fade); }
     if (a <= 0.003) discard;
-    vec3 cc = col / max(u_env.z, 1e-6);
-    if (u_misc.y > 0.0) cc = br_tonemap(cc);
-    o_color = vec4(cc * a, a);
+    o_color = vec4(col * a, a);   // a display color; alpha is masked off
     gl_FragDepth = c.z / c.w;
 }
