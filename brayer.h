@@ -14,6 +14,9 @@
 // exact coat, which is a renderer's whole job. (Its siblings galley and
 // platen are also parts of the press.)
 //
+// The interface can be included from C++11 (its declarations are
+// extern "C"); compile the implementation as C.
+//
 // This is a single-file library. In exactly one translation unit:
 //
 //     #define BRAYER_IMPLEMENTATION
@@ -175,7 +178,11 @@ extern "C" {
 
 // A byte string, not necessarily 0-terminated.
 typedef struct { char const *data; ptrdiff_t len; } br_str;
-#define BR_S(s) (br_str){(char const *)(s), (ptrdiff_t)sizeof(s)-1}
+#ifdef __cplusplus
+#  define BR_S(s) br_str{(char const *)(s), (ptrdiff_t)sizeof(s)-1}
+#else
+#  define BR_S(s) (br_str){(char const *)(s), (ptrdiff_t)sizeof(s)-1}
+#endif
 
 // Memory comes from an arena: [beg, end) is the free space. A plain arena
 // is one fixed block; when it runs out, the operation that needed memory

@@ -29,7 +29,7 @@ API:
       composability and the simple case: a lit, shadowed, animated scene
       is 15 lines (the header's example, compiled and run).
 - [x] The loader type is a function pointer (`br_glproc`), so the whole
-      library is ISO C99.
+      library is ISO C99; the interface also compiles as C++11.
 
 Documentation:
 

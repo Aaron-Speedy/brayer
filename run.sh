@@ -38,6 +38,10 @@ for cc in gcc clang; do
     $cc $STD $USE -O2 -o .work/bench_$cc bench/bench.c $LIBS
     echo "   $cc: clean"
 done
+printf '#include "../brayer.h"\nint main() { br_str s = BR_S("x"); br_desc d = {}; (void)d; return (int)s.len - 1; }\n' > .work/hdr.cpp
+g++ -std=c++11 $WARN -c -o .work/hdr_cpp.o .work/hdr.cpp
+clang++ -std=c++11 $WARN -c -o .work/hdr_clangpp.o .work/hdr.cpp
+echo "   the interface from C++11 (g++, clang++): clean"
 
 echo "== CPU tests, ASan and UBSan"
 for cc in gcc clang; do
