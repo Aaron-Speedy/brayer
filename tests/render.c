@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <sys/stat.h>
 #include "scenes.h"
 
 static int fails, checks, update;
@@ -173,6 +174,48 @@ static void test_display_colors(void)
         int bw = abs(b[0] - 0x20) + abs(b[1] - 0x30) + abs(b[2] - 0x40);
         CHECK(worst <= 1 && bw <= 2, "%s path: display colors off by %d, background by %d", path ? "HDR" : "direct", worst, bw);
     }
+    br_freechain(&a);
+}
+
+// The extension points: a material shader (surface code reading the
+// material's params) and hooks (called once per drawn frame, with GL in
+// hand; brayer's state survives what they bind).
+static int hook_calls;
+static void (*gl_bindbufferbase)(unsigned, unsigned, unsigned);
+static void the_hook(void *ctx, br_engine *e, br_view v, br_passinfo const *pi)
+{
+    (void)ctx; (void)e; (void)v;
+    hook_calls++;
+    if (pi->hook == BR_HOOK_BLEND) {
+        // rude: unbind brayer's uniform block and storage buffers
+        gl_bindbufferbase(0x8A11, 0, 0);
+        for (unsigned k = 1; k < 8; k++) gl_bindbufferbase(0x90D2, k, 0);
+    }
+}
+
+static void test_extensions(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    gl_bindbufferbase = (void (*)(unsigned, unsigned, unsigned))glproc(0, "glBindBufferBase");
+    br_shader sh = br_shader_make(e, BR_S("void br_surface(inout br_surf s) { s.unlit = true; s.color = br_params[0]; }"),
+                                  BR_S("void br_vertex(inout br_vert v) { v.world.y += br_params[1].x; }"));
+    br_matdesc d = br_matdefaults();
+    d.shader = sh;
+    d.params[0] = br_rgb(0x3399cc);
+    d.params[1] = (br_v4){1.0f, 0, 0, 0};   // lifted 1 m by the vertex code
+    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 1, 1), .mat = br_material(e, &d),
+                                    .rotation = br_axis_angle((br_v3){1, 0, 0}, 1.5707963f)});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_HDR | BR_BLOOM});
+    br_view_camera(e, v, &(br_camera){.position = {0, 0, 5}, .ortho = 4}, 0);
+    for (int k = 0; k < BR_NHOOKS; k++) br_view_hook(e, v, k, the_hook, 0);
+    shoot(e, v, 0, px);
+    br_v3 sp = br_project(e, v, (br_v3){0, 1, 0});
+    uint8_t const *q = px + ((int)sp.y * W + (int)sp.x) * 4;
+    CHECK(abs(q[0] - 0x33) <= 1 && abs(q[1] - 0x99) <= 1 && abs(q[2] - 0xcc) <= 1, "custom shader color %02x%02x%02x at its lifted place", q[0], q[1], q[2]);
+    CHECK(hook_calls == 3, "hooks called %d times for one frame", hook_calls);
+    shoot(e, v, 0, px);
+    CHECK(hook_calls == 3, "no frame, no hooks");
     br_freechain(&a);
 }
 
@@ -397,6 +440,7 @@ static void test_png(void)
 int main(int argc, char **argv)
 {
     update = argc > 1 && !strcmp(argv[1], "-update");
+    mkdir(".work", 0755);   // pictures and diffs go there
     glproc = br_hostgl();
     if (!glproc) {
         printf("render: no headless OpenGL 4.5; skipped\n");
@@ -408,6 +452,7 @@ int main(int argc, char **argv)
     test_features();
     test_display_colors();
     test_scenes();
+    test_extensions();
     test_reference();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);

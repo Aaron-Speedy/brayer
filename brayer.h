@@ -6036,6 +6036,18 @@ static void br__hook(br_engine *e, br__view *v, int32_t hook, unsigned fbo, int3
     br_view vh = {0};
     for (int32_t i = 1; i <= e->views.hi; i++) if (e->viewv[i] == v) vh.id = br__handle(&e->views, i);
     v->hook[hook](v->hookctx[hook], e, vh, &pi);
+    // whatever the hook bound, brayer's bindings again
+    br__gl *G = e->gl;
+    br__glf *f = &G->f;
+    f->BindVertexArray(G->vao);
+    f->VertexArrayVertexBuffer(G->vao, 1, G->stream_slots, 0, 4);
+    f->BindBuffer(BR__GL_DRAW_INDIRECT_BUFFER, G->stream_cmds);
+    f->BindBufferBase(BR__GL_UNIFORM_BUFFER, 0, G->ubo);
+    unsigned ss[8] = {0, G->inst, G->mats, G->lights_buf, G->clusters_buf, G->lidx_buf, G->vbo, G->ibo};
+    for (unsigned k = 1; k < 8; k++) f->BindBufferBase(BR__GL_SHADER_STORAGE_BUFFER, k, ss[k]);
+    f->ColorMask(1, 1, 1, 1);
+    f->Disable(BR__GL_SCISSOR_TEST);
+    f->ClipControl(BR__GL_LOWER_LEFT, BR__GL_ZERO_TO_ONE);
 }
 
 static int32_t br__gl_draw(br_engine *e, br__view *v)
