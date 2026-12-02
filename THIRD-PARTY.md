@@ -52,6 +52,70 @@ The code follows published methods and copies no code from them:
 - **Formats**: RFC 1950 and 1951 (zlib, deflate), the W3C PNG
   specification, the Khronos glTF 2.0 specification.
 
+## Fetched by the examples, not in this repository
+
+`examples/fetch_assets.py` downloads these into `examples/assets/` and
+`examples/third_party/` (both ignored by git). Pictures and videos in
+`docs/gallery/` are renders of them.
+
+**Poly Haven assets**, all CC0 (public domain dedication,
+https://polyhaven.com/license): no attribution is required; it is given
+here anyway.
+
+HDRIs:
+
+- `spruit_sunrise`: https://polyhaven.com/a/spruit_sunrise
+- `kiara_1_dawn`: https://polyhaven.com/a/kiara_1_dawn
+- `photo_studio_loft_hall`: https://polyhaven.com/a/photo_studio_loft_hall
+- `golden_bay`: https://polyhaven.com/a/golden_bay
+- `industrial_workshop_foundry`: https://polyhaven.com/a/industrial_workshop_foundry
+
+Models (glTF, 1k textures):
+
+- `brass_vase_03`: https://polyhaven.com/a/brass_vase_03
+- `ceramic_vase_02`: https://polyhaven.com/a/ceramic_vase_02
+- `antique_ceramic_vase_01`: https://polyhaven.com/a/antique_ceramic_vase_01
+- `wooden_bowl_01`: https://polyhaven.com/a/wooden_bowl_01
+- `food_apple_01`: https://polyhaven.com/a/food_apple_01
+- `lemon`: https://polyhaven.com/a/lemon
+- `food_pomegranate_01`: https://polyhaven.com/a/food_pomegranate_01
+- `food_pears_asian_01`: https://polyhaven.com/a/food_pears_asian_01
+- `brass_candleholders`: https://polyhaven.com/a/brass_candleholders
+- `book_encyclopedia_set_01`: https://polyhaven.com/a/book_encyclopedia_set_01
+- `WoodenTable_02`: https://polyhaven.com/a/WoodenTable_02
+- `dining_table`: https://polyhaven.com/a/dining_table
+- `round_wooden_table_01`: https://polyhaven.com/a/round_wooden_table_01
+- `bronze_ray_statue`: https://polyhaven.com/a/bronze_ray_statue
+- `vintage_microscope`: https://polyhaven.com/a/vintage_microscope
+- `Camera_01`: https://polyhaven.com/a/Camera_01
+- `brass_goblets`: https://polyhaven.com/a/brass_goblets
+- `barrel_stove`: https://polyhaven.com/a/barrel_stove
+- `fire_hydrant`: https://polyhaven.com/a/fire_hydrant
+- `metal_trash_can`: https://polyhaven.com/a/metal_trash_can
+- `concrete_road_barrier`: https://polyhaven.com/a/concrete_road_barrier
+- `Barrel_01`: https://polyhaven.com/a/Barrel_01
+- `WetFloorSign_01`: https://polyhaven.com/a/WetFloorSign_01
+- `power_box_01`: https://polyhaven.com/a/power_box_01
+- `Barrel_02`: https://polyhaven.com/a/Barrel_02
+- `modular_industrial_pipes_01`: https://polyhaven.com/a/modular_industrial_pipes_01
+- `drill_press_01`: https://polyhaven.com/a/drill_press_01
+
+Textures (1k: color, normals, occlusion-roughness-metal):
+
+- `large_sandstone_blocks_01`: https://polyhaven.com/a/large_sandstone_blocks_01
+- `clay_plaster`: https://polyhaven.com/a/clay_plaster
+- `rough_linen`: https://polyhaven.com/a/rough_linen
+- `concrete_tiles`: https://polyhaven.com/a/concrete_tiles
+- `cobblestone_floor_08`: https://polyhaven.com/a/cobblestone_floor_08
+
+**stb_image.h and stb_truetype.h** by Sean Barrett
+(https://github.com/nothings/stb): dual-licensed, public domain or MIT, at
+the user's choice. Fetched from the repository's master branch; the
+examples use them to decode JPEG and PNG and to rasterize a font.
+
+**Font**: the examples draw text with a sans-serif font found on the
+system through fontconfig (`fc-match`); none is distributed.
+
 ## Used during development, not distributed
 
 Khronos glTF sample models (Box, BoxTextured, BoxAnimated, Duck,

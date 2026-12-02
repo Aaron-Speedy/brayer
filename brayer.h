@@ -499,6 +499,11 @@ void    br_node_set_tint(br_engine *, br_node, br_v4 tint);
 br_m4   br_node_world(br_engine *, br_node);
 // The world bounds of a node and its descendants' meshes.
 int32_t br_node_bounds(br_engine *, br_node, br_v3 *lo, br_v3 *hi);
+// Walking the tree (since 1.1): a node's first child, and the next of its
+// parent's children; {0} when there is none. The child of {0} is the
+// first top-level node.
+br_node br_node_child(br_engine *, br_node);
+br_node br_node_next(br_engine *, br_node);
 
 // ----------------------------------------------------------------------
 // Motion
@@ -2637,6 +2642,24 @@ br_m4 br_node_world(br_engine *e, br_node n)
 {
     int32_t s = br__node(e, n);
     return s < 0 ? br__m4id() : br__world_m4(e, s);
+}
+
+br_node br_node_child(br_engine *e, br_node n)
+{
+    br_node r = {0};
+    int32_t i = n.id ? br__node(e, n) : 0;
+    if (!e || i < 0 || e->child[i] < 0) return r;
+    r.id = br__handle(&e->nodes, e->child[i]);
+    return r;
+}
+
+br_node br_node_next(br_engine *e, br_node n)
+{
+    br_node r = {0};
+    int32_t i = br__node(e, n);
+    if (i <= 0 || e->sibling[i] < 0) return r;
+    r.id = br__handle(&e->nodes, e->sibling[i]);
+    return r;
 }
 
 int32_t br_node_bounds(br_engine *e, br_node n, br_v3 *lo, br_v3 *hi)

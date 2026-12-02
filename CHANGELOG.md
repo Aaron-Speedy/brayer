@@ -15,6 +15,7 @@ Added (compatible with 1.0):
   keys, optionally looping; the engine animates it and `br_wake` knows.
 - `br_mat_get` and `br_light_get`: a material's or light's description,
   to change and set again.
+- `br_node_child` and `br_node_next`: walking the node tree.
 - `examples/`: demo programs and a launcher (see the README).
 
 Fixed:

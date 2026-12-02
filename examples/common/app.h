@@ -33,6 +33,8 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../third_party/stb_truetype.h"
 
+#define APP_PI 3.14159265358979323846
+
 #ifndef APP_ASSETS
 #define APP_ASSETS "examples/assets"
 #endif
@@ -325,12 +327,16 @@ static void app_label(app *a, br_v3 world, char const *text, br_v4 color)
 }
 
 // Brayer calls this after tone mapping: the demo's labels go into the picture.
+static int app_ui_shot;   // --ui: offscreen pictures show the overlay and palette too
+static void app_hud(app *a);
+
 static void app_overlay_hook(void *ctx, br_engine *e, br_view v, br_passinfo const *pi)
 {
     (void)e; (void)v;
     app *a = (app *)ctx;
-    if (!a->d->labels) return;
-    a->d->labels(a);
+    if (a->d->labels) a->d->labels(a);
+    if (a->headless && app_ui_shot) app_hud(a);
+    if (!a->nq) return;
     a->gl.BindFramebuffer(0x8D40, pi->framebuffer);
     app_flush(a, pi->width, pi->height, 0);   // the target is sRGB: linear in
 }
@@ -468,7 +474,7 @@ static br_light app_hdr_env(app *a, char const *name, float intensity, float rot
     float mean = (float)(sum / (w * h)), cap = mean * 24;
     double e[3] = {0, 0, 0};
     for (int y = 0; y < h; y++) {
-        double th = M_PI * (y + 0.5) / h, dw = sin(th) * (M_PI / h) * (2 * M_PI / w);
+        double th = APP_PI * (y + 0.5) / h, dw = sin(th) * (APP_PI / h) * (2 * APP_PI / w);
         for (int x = 0; x < w; x++) {
             float *p = px + ((size_t)y * w + x) * 3;
             float l = 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
@@ -483,7 +489,7 @@ static br_light app_hdr_env(app *a, char const *name, float intensity, float rot
     if (e[0] + e[1] + e[2] < 1e-3 || sun_scale <= 0) return none;   // (0: the sun is only taken out)
     // the sun's direction from its pixel (brayer's equirect mapping, rotated)
     float u = ((best % w) + 0.5f) / w, v = ((best / w) + 0.5f) / h;
-    float phi = (u - 0.5f) * 2 * (float)M_PI, th = v * (float)M_PI;
+    float phi = (u - 0.5f) * 2 * (float)APP_PI, th = v * (float)APP_PI;
     br_v3 r = {sinf(th) * sinf(phi), cosf(th), -sinf(th) * cosf(phi)};
     float cr = cosf(rotation), sr = sinf(rotation);
     br_v3 d = {cr * r.x - sr * r.z, r.y, sr * r.x + cr * r.z};   // the inverse of br_env's rotation
@@ -568,6 +574,7 @@ static int app_match(char const *label, char const *filter)
 
 static void app_switch(app *a, demo const *d);
 static void app_screenshot(app *a);
+static void app_scripted(app *a);
 
 static void app_command(app *a, int id)
 {
@@ -782,6 +789,7 @@ static int app_window(app *a)
     app_2d_init(a);
     a->hud = 1;
     app_start(a, a->d);
+    app_scripted(a);
     while (!a->quit) {
         // sleep until brayer needs a frame (or input comes)
         double now = br_hostclock(0) - a->t0, wake = br_wake(a->e) - a->now + now;
@@ -866,6 +874,28 @@ static int app_window(app *a)
 
 // --- offscreen: screenshots, videos, benchmarks -------------------------
 
+static char const *app_do[8];   // --do: palette commands run at the start
+static int app_ndo;
+static float app_pickx = -1, app_picky;   // --pick: a click, as fractions of the picture
+
+static void app_scripted(app *a)
+{
+    if (app_pickx >= 0 && a->d->pick) {
+        br_update(a->e, a->now);
+        br_draw(a->e, a->view);   // (picking uses the camera as drawn)
+        br_hit hit;
+        int got = br_pick(a->e, a->view, app_pickx * a->w, app_picky * a->h, &hit);
+        a->d->pick(a, &hit, got);
+    }
+    for (int k = 0; k < app_ndo; k++) {
+        app_item it[160];
+        int n = app_items(a, it, 160), i = 0;
+        while (i < n && !app_match(it[i].label, app_do[k])) i++;
+        if (i < n) app_command(a, it[i].id);
+        else fprintf(stderr, "app: no command matches \"%s\"\n", app_do[k]);
+    }
+}
+
 static int app_offscreen(app *a, char const *shot, char const *video, int bench, double at, double seconds, int fps, int frames)
 {
     a->glproc = br_hostgl();
@@ -873,6 +903,9 @@ static int app_offscreen(app *a, char const *shot, char const *video, int bench,
     a->headless = 1;
     app_2d_init(a);
     app_start(a, a->d);
+    app_scripted(a);
+    a->hud = app_ui_shot != 0;
+    a->palette = app_ui_shot == 2;
     uint8_t *px = malloc((size_t)a->w * a->h * 4);
     int rc = 0;
     if (shot) {
@@ -952,12 +985,16 @@ static int app_main(demo const *const *all, int nall, int argc, char **argv)
         else if (!strcmp(argv[i], "--fps") && i + 1 < argc) fps = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--demo") && i + 1 < argc) name = argv[++i];
+        else if (!strcmp(argv[i], "--ui")) app_ui_shot = 1;
+        else if (!strcmp(argv[i], "--palette") && i + 1 < argc) { app_ui_shot = 2; snprintf(a.filter, sizeof a.filter, "%s", argv[++i]); }
+        else if (!strcmp(argv[i], "--do") && i + 1 < argc && app_ndo < 8) app_do[app_ndo++] = argv[++i];
+        else if (!strcmp(argv[i], "--pick") && i + 1 < argc) sscanf(argv[++i], "%f,%f", &app_pickx, &app_picky);
         else if (!strcmp(argv[i], "--list")) {
             for (int k = 0; k < nall; k++) printf("%-10s %s: %s\n", all[k]->name, all[k]->title, all[k]->blurb);
             return 0;
         } else {
             fprintf(stderr, "usage: %s [--demo name] [--shot out.png | --video out.mp4 | --bench] [--size WxH] [--at s] "
-                            "[--seconds s] [--fps n] [--frames n] [--list]\n", argv[0]);
+                            "[--seconds s] [--fps n] [--frames n] [--do command] [--pick x,y] [--list]\n", argv[0]);
             return 2;
         }
     }
