@@ -17,9 +17,12 @@ number are given.
    idle, refinement, determinism, partial shadow updates vs full redraw,
    picking vs picture, custom shaders and hooks, PNG round trip), one runner (`run.sh`).
 4. **Performance on the Vega 3** (done, first round): dirty-rectangle
-   shadows, Morton-ordered culling blocks, small-feature culling,
-   per-sample tone-mapped resolve, quarter-size bloom, depth-equal
-   prepass, single-pass light clustering.
+   shadows, Morton-ordered culling blocks with packed per-drawable
+   records, small-feature culling, per-sample tone-mapped resolve,
+   quarter-size bloom, depth-equal prepass, single-pass light clustering,
+   counting-group ordering of shadow lists, parallel cascade lists.
+   CAD CPU per frame went from 33 ms to 11 ms (100k nodes), the lean HMI
+   shadow pass from 4.1 ms to 0.7 ms, bloom from 5.3 ms to 2.4 ms (1080p).
 
 ## Measurements
 
@@ -35,7 +38,7 @@ threads (`BR_THREADS=3`).
 |--------------------------|-------:|--------:|------------:|----------:|
 | line (lean HMI view)     |   5.09 |    5.93 |        0.36 |     10k   |
 | line-rich (AO, bloom...) |   8.33 |    9.49 |        0.55 |     10k   |
-| cad (100k parts)         |  54.3  |   70.1  |       15.0  |    6.5M   |
+| cad (100k parts)         |  54.8  |   66.8  |       11.1  |    6.5M   |
 | game (256 lights)        |  19.6  |   22.5  |        1.9  |    0.37M  |
 
 | Scene, 1920x1080         | GPU ms | wall ms | CPU draw ms |
