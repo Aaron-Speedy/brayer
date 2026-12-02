@@ -981,6 +981,22 @@ br_quat br_qmul(br_quat a, br_quat b)
 
 static br_quat br__qconj(br_quat q) { return br__v4(-q.x, -q.y, -q.z, q.w); }
 
+// A rotation as a vector (axis times angle, the shorter way) and back.
+static br_v3 br__qlog(br_quat q)
+{
+    if (q.w < 0) q = br__v4mul(q, -1);
+    float s = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z);
+    if (s < 1e-9f) return br__v3(2 * q.x, 2 * q.y, 2 * q.z);
+    float a = 2 * atan2f(s, q.w);
+    return br__v3(q.x / s * a, q.y / s * a, q.z / s * a);
+}
+
+static br_quat br__qexp(br_v3 r)
+{
+    float a = br__len(r);
+    return a < 1e-12f ? br__qid() : br_axis_angle(r, a);
+}
+
 br_v3 br_qrot(br_quat q, br_v3 v)
 {
     br_v3 u = br__v3(q.x, q.y, q.z);
@@ -2736,8 +2752,11 @@ static br_v4 br__mo_value(br_engine *e, br__motion *mo, double t)
         if (tau < 0) tau = 0;
         float k = expf(-mo->bw * tau);
         if (mo->ch == BR_ROT) {
-            float f = (1 + mo->bw * tau) * k;
-            v = br__qnorm(br_qmul(br__slerp(br__qid(), mo->off, f), v));
+            // off and offv are rotation vectors: the same critically damped
+            // decay as positions, so orientation and angular speed are kept
+            br_v3 o = br__v3(mo->off.x, mo->off.y, mo->off.z), ov = br__v3(mo->offv.x, mo->offv.y, mo->offv.z);
+            br_v3 r = br__mul(br__add(o, br__mul(br__add(ov, br__mul(o, mo->bw)), tau)), k);
+            v = br__qnorm(br_qmul(br__qexp(r), v));
         } else {
             v = br__v4add(v, br__v4mul(br__v4add(mo->off, br__v4mul(br__v4add(mo->offv, br__v4mul(mo->off, mo->bw)), tau)), k));
         }
@@ -2818,6 +2837,10 @@ static int32_t br__motion_start(br_engine *e, int32_t s, int32_t ch, br_motion c
         br__motion *pm = &e->mo[prev];
         old = br__mo_value(e, pm, t);
         if (ch != BR_ROT) oldv = br__v4mul(br__v4sub(old, br__mo_value(e, pm, t - 1e-3)), 1e3f);
+        else {   // angular velocity, as a rotation vector a second
+            br_v3 w = br__mul(br__qlog(br_qmul(old, br__qconj(br__mo_value(e, pm, t - 1e-3)))), 1e3f);
+            oldv = br__v4(w.x, w.y, w.z, 0);
+        }
         br__motion_end(e, prev);
     }
     int32_t mi;
@@ -2844,7 +2867,11 @@ static int32_t br__motion_start(br_engine *e, int32_t s, int32_t ch, br_motion c
     if (m->blend > 0) {
         br_v4 nv = br__mo_base(e, mo, t);
         if (ch == BR_ROT) {
-            mo->off = br_qmul(old, br__qconj(nv));
+            br_v3 o = br__qlog(br_qmul(old, br__qconj(nv)));
+            br_quat nvn = br__mo_base(e, mo, t + 1e-3);
+            br_v3 wn = br__mul(br__qlog(br_qmul(nvn, br__qconj(nv))), 1e3f);
+            mo->off = br__v4(o.x, o.y, o.z, 0);
+            mo->offv = br__v4(oldv.x - wn.x, oldv.y - wn.y, oldv.z - wn.z, 0);
         } else {
             // the new motion's speed from just after now: it may start now
             br_v4 nvn = br__mo_base(e, mo, t + 1e-3);

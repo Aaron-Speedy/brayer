@@ -12,7 +12,7 @@ number are given.
    (headless EGL, PNG, threads).
 2. **glTF 2.0 and PNG** (done): JSON, GLB, accessors, materials,
    textures, the node tree, animations; inflate and PNG decoding; fuzzed.
-3. **Tests** (done): `tests/core.c` (37 checks), `tests/render.c` (29
+3. **Tests** (done): `tests/core.c` (39 checks), `tests/render.c` (29
    checks: goldens, CPU reference, white furnace, exact display colors,
    idle, refinement, determinism, partial shadow updates vs full redraw,
    picking vs picture, custom shaders and hooks, PNG round trip), one runner (`run.sh`).
@@ -141,8 +141,6 @@ correctly (no compiler issues found).
   no compressed formats (BCn, ASTC, KTX2).
 - Positions are 32-bit floats in world space (no camera-relative
   rendering): models far from the origin lose precision.
-- A blend between rotations keeps orientation continuous but not angular
-  speed (positions, scales and tints keep both).
 - Dropping meshes frees their GPU ranges but not their CPU copies kept for
   picking (they stay in the arena until it is reset).
 - The CAD scene is triangle-bound on the Vega 3 (55 ms at 720p for 6.5M

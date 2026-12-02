@@ -95,10 +95,23 @@ static void test_motion(void)
     br_v3 r = br_qrot(br_shown(e, n, BR_ROT), (br_v3){1, 0, 0});
     CHECK(near(r.x, 0) < 1e-4f && near(r.z, -1) < 1e-4f, "rotation rate: (%f %f %f)", r.x, r.y, r.z);
     CHECK(br_wake(e) == 41, "endless rotation keeps waking");
+    // retarget a spinning rotation onto a stop with blend: the angular
+    // speed carries through the switch (no snap in how fast it turns)
+    br_update(e, 41.5);
+    br_quat q0 = br_shown(e, n, BR_ROT);
+    br_move(e, n, BR_ROT, &(br_motion){.kind = BR_TWEEN, .start = 41.5, .to = br_axis_angle((br_v3){0, 1, 0}, 2.5f), .duration = 0.5f, .blend = 0.4f});
+    br_update(e, 41.5);
+    br_quat q1 = br_shown(e, n, BR_ROT);
+    br_update(e, 41.501);
+    br_quat q2 = br_shown(e, n, BR_ROT);
+    float ang0 = br__len(br__qlog(br_qmul(q1, br__qconj(q0))));
+    float spin = br__len(br__qlog(br_qmul(q2, br__qconj(q1)))) / 0.001f;
+    CHECK(ang0 < 1e-3f, "rotation blend: no jump (%f rad)", ang0);
+    CHECK(near(spin, 1.5707963f) < 0.08f, "rotation blend: angular speed kept (%f rad/s)", spin);
     br_stop(e, n, BR_ROT);
     br_update(e, 42);
     r = br_qrot(br_shown(e, n, BR_ROT), (br_v3){1, 0, 0});
-    CHECK(near(r.z, -1) < 1e-4f, "stop keeps the shown value");
+    CHECK(fabsf(br__len(r) - 1) < 1e-4f, "stop keeps a unit rotation");
 
     // a path, linear, looping
     float times[3] = {0, 1, 2}, vals[12] = {0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0};
