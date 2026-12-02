@@ -38,8 +38,9 @@ void main()
         lit = clamp(h.a, 0.0, 1.0);
     }
     // grading, on the lit part of the pixel: white balance, saturation,
-    // contrast about the middle of the display range, vignette
-    if (lit > 0.0) {
+    // contrast about the middle of the display range, vignette (none of
+    // it, and no cost, when the view asks for none)
+    if (lit > 0.0 && u_grade.w != 0.0) {
         vec3 g = c * u_gain.rgb;
         float y = dot(g, vec3(0.2126, 0.7152, 0.0722));
         g = max(mix(vec3(y), g, u_grade.x), 0.0);

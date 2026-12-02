@@ -70,6 +70,11 @@ br_uvs br_uv_setup(BrMat M, vec3 n)
     u.dxx = dpx.zy; u.dxy = dpy.zy; u.dyx = dpx.xz; u.dyy = dpy.xz; u.dzx = dpx.xy; u.dzy = dpy.xy;
     vec3 w = abs(n);
     w = w * w; w = w * w;
+    w /= w.x + w.y + w.z;
+    // sides that add under 2% are left out: a floor or a wall reads one
+    // projection, not three (derivatives are taken above, so the branches
+    // in br_mtex are safe)
+    w = max(w - 0.02, 0.0);
     u.w = w / (w.x + w.y + w.z);
     return u;
 }
@@ -77,8 +82,11 @@ br_uvs br_uv_setup(BrMat M, vec3 n)
 vec4 br_mtex(uint ref, br_uvs u)
 {
     if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);
-    return br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x + br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y
-         + br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;
+    vec4 r = vec4(0.0);
+    if (u.w.x > 0.0) r += br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x;
+    if (u.w.y > 0.0) r += br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y;
+    if (u.w.z > 0.0) r += br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;
+    return r;
 }
 
 #if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS)

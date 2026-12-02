@@ -18,6 +18,12 @@ Added (compatible with 1.0):
 - `br_node_child` and `br_node_next`: walking the node tree.
 - `examples/`: demo programs and a launcher (see the README).
 
+Faster (same pictures):
+
+- Triplanar textures skip the projections that add under 2% to a pixel,
+  so a floor or a wall samples once instead of three times.
+- Views with no grading skip the grading arithmetic in the final pass.
+
 Fixed:
 
 - Refinement: the first frame blended with whatever a new accumulation

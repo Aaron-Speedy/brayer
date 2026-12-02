@@ -6,7 +6,7 @@ with integrated Vega 3) and for pictures that are mostly still. When
 nothing changes, a frame costs a fraction of a microsecond and no GPU work,
 and the engine tells the host when it next needs to draw.
 
-Version 1.0.0 (see `CHANGELOG.md`; the compatibility promise is at the
+Version 1.1.0 (see `CHANGELOG.md`; the compatibility promise is at the
 top of `brayer.h`).
 
 A brayer is the printer's ink roller: it lays an even coat over every
@@ -41,6 +41,33 @@ for (;;) {
     sleep_until(br_wake(e));     // forever, once nothing moves
 }
 ```
+
+![A still life at sunrise, rendered by brayer](docs/gallery/stilllife.jpg)
+
+*The still life from `examples/stilllife.c`, rendered offscreen at 1920x1080
+([4K](docs/gallery/stilllife-4k.jpg)). On the Vega 3 it draws in 49 ms a
+frame at 1080p while the camera moves, then refines the still picture.*
+
+## Demos
+
+`examples/` has seven demos and a launcher that runs them all, with a
+Ctrl+K command palette to switch demos and turn every view feature on and
+off live, and a stats overlay (see `examples/README.md`):
+
+```sh
+python3 examples/fetch_assets.py && sh examples/build.sh
+examples/build/launcher
+```
+
+| | |
+|---|---|
+| ![plant](docs/gallery/plant.jpg) Plant HMI: stated motion, labels, an alarm | ![viewer](docs/gallery/viewer-picked.jpg) CAD/glTF viewer: pick, isolate, section |
+| ![showroom](docs/gallery/showroom.jpg) Materials under HDR light | ![alley](docs/gallery/alley.jpg) Night alley: lamps, fire, moving lights, fog |
+| ![stress](docs/gallery/stress.jpg) 100,000 nodes and 1,000 cars | ![plot](docs/gallery/plot.jpg) Surface plot and a live bar chart |
+| ![section](docs/gallery/viewer.jpg) A section through the drill press | ![palette](docs/gallery/palette.jpg) The command palette and stats |
+
+Fly-through videos (1080p, 30 fps) are made by `tools/gallery.sh` into
+`docs/gallery/full/`, which is not in git: they are 1 to 32 MB each.
 
 ## What it does
 
@@ -157,7 +184,9 @@ Tests render headless (EGL surfaceless); nothing opens a window.
 | `tests/golden/`      | golden images                                   |
 | `bench/`             | benchmarks, the Vega 3 baseline, comparison     |
 | `fuzz/`              | the parsers' fuzz target, seeds and corpus      |
-| `tools/`             | shader embedding, fuzz seed generation          |
+| `tools/`             | shader embedding, fuzz seeds, the gallery       |
+| `examples/`          | demos, a launcher, their small framework        |
+| `docs/gallery/`      | pictures rendered by the demos                  |
 | `notes/research.md`  | research behind the design                      |
 
 ## License

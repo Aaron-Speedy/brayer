@@ -61,9 +61,11 @@ static void stilllife_init(app *a)
     sl_put(a, "lemon", 0.42f, top + 0.05f, 0.12f, 0.3f, 1);
     sl_put(a, "food_apple_01", -0.30f, top, 0.20f, 3.0f, 1);
     // the view: shadows close in and sharp, contact shading at small scale,
-    // a warm, slightly richer grade with a vignette, still frames refined
-    a->vd = (br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_REFINE,
-                          .tonemap = BR_TONE_ACES, .exposure = 1.0f, .shadow_size = 4096, .shadow_distance = 6,
+    // a warm, slightly richer grade with a vignette, still frames refined;
+    // textured surfaces overlap a lot here, so depth first (each pixel is
+    // shaded once: on the Vega 3 it halves the main pass)
+    a->vd = (br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_REFINE | BR_PREPASS,
+                          .tonemap = BR_TONE_ACES, .exposure = 1.0f, .shadow_size = 2048, .shadow_distance = 6,
                           .ao_radius = 0.12f, .ao_strength = 0.9f, .bloom = 0.03f, .refine_frames = 24,
                           .grade_gain = {1.04f, 1.0f, 0.94f}, .grade_saturation = 0.08f, .grade_contrast = 0.06f,
                           .vignette = 0.35f};

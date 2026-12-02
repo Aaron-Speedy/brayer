@@ -130,7 +130,7 @@ struct app {
     char filter[256], input[1024], toast[256];
     double toast_until;
     int need_present;
-    float last_cpu_ms;
+    float last_cpu_ms, last_gpu_ms;
     int drag, dragged;
     float mx, my;
     void *state;               // the demo's
@@ -503,7 +503,7 @@ static br_light app_hdr_env(app *a, char const *name, float intensity, float rot
 
 static void app_toast(app *a, char const *msg)
 {
-    snprintf(a->toast, sizeof a->toast, "%s", msg);
+    snprintf(a->toast, sizeof a->toast, "%.255s", msg);   // long messages cut
     a->toast_until = br_hostclock(0) + 2.5;
     a->need_present = 1;
 }
@@ -615,7 +615,13 @@ static void app_hud(app *a)
     if (a->hud) {
         char l[6][128];
         snprintf(l[0], 128, "%s", a->d->title);
-        snprintf(l[1], 128, "CPU %.2f ms   GPU %.2f ms", a->last_cpu_ms, st.gpu_total_ms);
+        // GPU times arrive two frames late and not for every frame: the
+        // last one known is shown; without a window loop timing the frame,
+        // the engine's own CPU time is
+        if (st.gpu_total_ms > 0) a->last_gpu_ms = (float)st.gpu_total_ms;
+        float cpu = a->last_cpu_ms > 0 ? a->last_cpu_ms : (float)(st.cpu_update_ms + st.cpu_draw_ms);
+        if (a->last_gpu_ms > 0) snprintf(l[1], 128, "CPU %.2f ms   GPU %.2f ms", cpu, a->last_gpu_ms);
+        else snprintf(l[1], 128, "CPU %.2f ms   GPU pending", cpu);
         snprintf(l[2], 128, "%d drawn, %d culled, %.2fM triangles", st.drawn, st.culled, st.triangles / 1e6);
         snprintf(l[3], 128, "frames drawn %lld, skipped %lld", (long long)st.frames_drawn, (long long)st.frames_skipped);
         double wake = br_wake(a->e);
@@ -639,8 +645,8 @@ static void app_hud(app *a)
         float pw = 640 * s, x = a->w / 2 - pw / 2, y = a->h * 0.16f, lh = 30 * s;
         int rows = ns < 14 ? ns : 14, first = a->sel >= rows ? a->sel - rows + 1 : 0;
         app_rect(a, 0, 0, (float)a->w, (float)a->h, (br_v4){0, 0, 0, 0.25f});
-        app_rect(a, x, y, pw, lh * (rows + 1.4f) + 10 * s, (br_v4){0.02f, 0.022f, 0.028f, 0.94f});
-        char q[300];
+        app_rect(a, x, y, pw, lh * (rows + 1.4f) + 10 * s, (br_v4){0.02f, 0.022f, 0.028f, 1});
+        char q[1040];
         snprintf(q, sizeof q, "%s%s", a->typing ? "Path: " : "> ", a->typing ? a->input : a->filter);
         app_text(a, x + 16 * s, y + lh * 0.9f, 21 * s, (br_v4){1, 1, 1, 1}, q);
         app_rect(a, x + 12 * s, y + lh * 1.2f, pw - 24 * s, 1.5f * s, (br_v4){1, 0.6f, 0.15f, 0.8f});
@@ -942,7 +948,7 @@ static int app_offscreen(app *a, char const *shot, char const *video, int bench,
         printf("%s: %dx%d, %d frames\n", video, a->w, a->h, n);
     } else if (bench) {
         void (*finish)(void) = (void (*)(void))a->glproc(0, "glFinish");
-        double cpu = 0, gpu = 0, wall = 0;
+        double cpu = 0, gpu = 0, wall = 0, pass[BR_NPASSES] = {0};
         int ng = 0, nw = 0;
         for (int i = 0; i < frames + 30; i++) {
             double t = at + i / 60.0, w0 = br_hostclock(0);
@@ -958,11 +964,18 @@ static int app_offscreen(app *a, char const *shot, char const *video, int bench,
             cpu += (w1 - w0) * 1000;
             wall += (w2 - w0) * 1000;
             nw++;
-            if (drew && st.gpu_total_ms > 0) { gpu += st.gpu_total_ms; ng++; }
+            if (drew && st.gpu_total_ms > 0) {
+                gpu += st.gpu_total_ms;
+                for (int k = 0; k < BR_NPASSES; k++) pass[k] += st.gpu_ms[k];
+                ng++;
+            }
         }
         br_stats st = br_view_stats(a->e, a->view);
         printf("%-10s %dx%d  cpu %.2f ms  gpu %.2f ms  wall %.2f ms  drawn %d  triangles %.2fM  frames drawn %lld\n", a->d->name,
                a->w, a->h, cpu / nw, ng ? gpu / ng : 0, wall / nw, st.drawn, st.triangles / 1e6, (long long)st.frames_drawn);
+        if (ng)
+            printf("           gpu passes: shadow %.2f prepass %.2f ao %.2f opaque %.2f blend %.2f post %.2f ms\n",
+                   pass[0] / ng, pass[1] / ng, pass[2] / ng, pass[3] / ng, pass[4] / ng, pass[5] / ng);
     }
     free(px);
     app_stop(a);

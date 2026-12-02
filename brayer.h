@@ -4199,7 +4199,7 @@ static char const *const br__glsl_common_glsl[] = {
     "    vec4 u_outline_p;    // width px, -, -, -\n"
     "    vec4 u_fwd;          // camera forward, -\n"
     "    vec4 u_bloom;        // strength, -, -, -\n"
-    "    vec4 u_grade;        // saturation, contrast, vignette, -\n"
+    "    vec4 u_grade;        // saturation, contrast, vignette, any grading (0 or 1)\n"
     "    vec4 u_gain;         // white balance multipliers\n"
     "};\n"
     "\n"
@@ -4241,8 +4241,8 @@ static char const *const br__glsl_common_glsl[] = {
     "    c -= offset;\n"
     "    float peak = max(c.r, max(c.g, c.b));\n"
     "    const float start = 0.8 - 0.04, desat = 0.15;\n"
-    "    if (peak < start) return c;\n"
-    "    const float d = 1.0 - start;\n",
+    "    if (peak < start) return c;\n",
+    "    const float d = 1.0 - start;\n"
     "    float np = 1.0 - d * d / (peak + d - start);\n"
     "    c *= np / peak;\n"
     "    float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0);\n"
@@ -4669,15 +4669,23 @@ static char const *const br__glsl_mesh_frag[] = {
     "    u.dxx = dpx.zy; u.dxy = dpy.zy; u.dyx = dpx.xz; u.dyy = dpy.xz; u.dzx = dpx.xy; u.dzy = dpy.xy;\n"
     "    vec3 w = abs(n);\n"
     "    w = w * w; w = w * w;\n"
+    "    w /= w.x + w.y + w.z;\n"
+    "    // sides that add under 2% are left out: a floor or a wall reads one\n"
+    "    // projection, not three (derivatives are taken above, so the branches\n"
+    "    // in br_mtex are safe)\n"
+    "    w = max(w - 0.02, 0.0);\n",
     "    u.w = w / (w.x + w.y + w.z);\n"
     "    return u;\n"
     "}\n"
     "\n"
     "vec4 br_mtex(uint ref, br_uvs u)\n"
     "{\n"
-    "    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);\n",
-    "    return br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x + br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y\n"
-    "         + br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;\n"
+    "    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);\n"
+    "    vec4 r = vec4(0.0);\n"
+    "    if (u.w.x > 0.0) r += br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x;\n"
+    "    if (u.w.y > 0.0) r += br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y;\n"
+    "    if (u.w.z > 0.0) r += br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;\n"
+    "    return r;\n"
     "}\n"
     "\n"
     "#if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS)\n"
@@ -4736,13 +4744,13 @@ static char const *const br__glsl_mesh_frag[] = {
     "}\n"
     "\n"
     "struct br_pbr { vec3 n, v, dc, f0; float a, NoV, ecomp; };\n"
-    "\n"
+    "\n",
     "vec3 br_direct(br_pbr P, vec3 l, vec3 radiance)\n"
     "{\n"
     "    float NoL = dot(P.n, l);\n"
     "    if (NoL <= 0.0) return vec3(0.0);\n"
     "    vec3 h = normalize(P.v + l);\n"
-    "    float NoH = clamp(dot(P.n, h), 0.0, 1.0), LoH = clamp(dot(l, h), 0.0, 1.0);\n",
+    "    float NoH = clamp(dot(P.n, h), 0.0, 1.0), LoH = clamp(dot(l, h), 0.0, 1.0);\n"
     "    float D = br_D_GGX(NoH, P.a), V = br_V_SmithGGXCorrelated(P.NoV, NoL, P.a);\n"
     "    vec3 F = br_F_Schlick(P.f0, LoH);\n"
     "    vec3 spec = D * V * F * P.ecomp;\n"
@@ -4802,9 +4810,9 @@ static char const *const br__glsl_mesh_frag[] = {
     "            float k = sqrt(d2) * L.dir.w * (1.0 + 2.0 * sqrt(max(1.0 - dot(P.n, l) * dot(P.n, l), 0.0)));\n"
     "            vec4 sp = br_shadowmats[tile] * vec4(s.world + P.n * k, 1.0);\n"
     "            vec3 q3 = sp.xyz / sp.w;\n"
-    "            vec2 uv = q3.xy * 0.5 + 0.5;\n"
+    "            vec2 uv = q3.xy * 0.5 + 0.5;\n",
     "            if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {\n"
-    "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n",
+    "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n"
     "                float sh = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))\n"
     "                         + texture(br_spotmap, vec3(t + vec2(-o.x, o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, o.y), q3.z));\n"
     "                att *= sh * 0.25;\n"
@@ -4884,12 +4892,12 @@ static char const *const br__glsl_mesh_frag[] = {
     "        tn.xy *= M.pbr.w;\n"
     "        vec3 t = v_tan.xyz - n * dot(n, v_tan.xyz);\n"
     "        if (dot(t, t) > 1e-12) {\n"
-    "            t = normalize(t);\n"
+    "            t = normalize(t);\n",
     "            vec3 b = cross(n, t) * (v_tan.w < 0.0 ? -1.0 : 1.0);\n"
     "            n = normalize(t * tn.x + b * tn.y + n * max(tn.z, 1e-3));\n"
     "        }\n"
     "    }\n"
-    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);\n",
+    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);\n"
     "    s.emissive = M.emissive.rgb;\n"
     "    if (M.tex2.x != 0u) s.emissive *= br_mtex(M.tex2.x, U).rgb;\n"
     "    s.normal = n;\n"
@@ -5036,8 +5044,9 @@ static char const *const br__glsl_post_frag[] = {
     "        lit = clamp(h.a, 0.0, 1.0);\n"
     "    }\n"
     "    // grading, on the lit part of the pixel: white balance, saturation,\n"
-    "    // contrast about the middle of the display range, vignette\n"
-    "    if (lit > 0.0) {\n"
+    "    // contrast about the middle of the display range, vignette (none of\n"
+    "    // it, and no cost, when the view asks for none)\n"
+    "    if (lit > 0.0 && u_grade.w != 0.0) {\n"
     "        vec3 g = c * u_gain.rgb;\n"
     "        float y = dot(g, vec3(0.2126, 0.7152, 0.0722));\n"
     "        g = max(mix(vec3(y), g, u_grade.x), 0.0);\n"
@@ -5056,8 +5065,8 @@ static char const *const br__glsl_post_frag[] = {
     "        // taps first decide whether there can be any (most pixels: none)\n"
     "        float best = 0.0, cov = 0.0;\n"
     "        const int N = 12;\n"
-    "        float any4 = abs(textureLod(br_mask, v_uv + vec2(w, 0.0) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, 0.0) * px, 0.0).r - m0)\n"
-    "                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)\n",
+    "        float any4 = abs(textureLod(br_mask, v_uv + vec2(w, 0.0) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, 0.0) * px, 0.0).r - m0)\n",
+    "                   + abs(textureLod(br_mask, v_uv + vec2(0.0, w) * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(0.0, w) * px, 0.0).r - m0)\n"
     "                   + abs(textureLod(br_mask, v_uv + vec2(w, w) * 0.7 * px, 0.0).r - m0) + abs(textureLod(br_mask, v_uv - vec2(w, w) * 0.7 * px, 0.0).r - m0);\n"
     "        for (int i = 0; i < N && any4 > 0.0; i++) {\n"
     "            float a = float(i) * 6.2831853 / float(N);\n"
@@ -6820,6 +6829,8 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     u->grade[0] = 1 + v->d.grade_saturation;
     u->grade[1] = 1 + v->d.grade_contrast;
     u->grade[2] = BR__CLAMP(v->d.vignette, 0.0f, 1.0f);
+    u->grade[3] = (v->d.grade_saturation != 0 || v->d.grade_contrast != 0 || v->d.vignette > 0 || v->d.grade_gain.x != 0 ||
+                   v->d.grade_gain.y != 0 || v->d.grade_gain.z != 0) ? 1.0f : 0.0f;   // any grading at all
     br_v3 gg = v->d.grade_gain;
     b32 gain = gg.x != 0 || gg.y != 0 || gg.z != 0;
     u->gain[0] = gain ? gg.x : 1; u->gain[1] = gain ? gg.y : 1; u->gain[2] = gain ? gg.z : 1;

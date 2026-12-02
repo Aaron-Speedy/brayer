@@ -139,6 +139,17 @@ static void test_tree(void)
     CHECK(near(w.m[12], 10) < 1e-5f && near(w.m[13], 1) < 1e-5f, "child world position");
     br_v3 lo, hi;
     CHECK(br_node_bounds(e, p, &lo, &hi) && near(lo.x, 9) < 1e-5f && near(hi.y, 2) < 1e-5f, "subtree bounds");
+    // walking the tree, and descriptions read back (1.1)
+    br_node c2 = br_node_make(e, &(br_nodedesc){.parent = p});
+    int kids = 0;
+    for (br_node k = br_node_child(e, p); k.id; k = br_node_next(e, k)) kids += k.id == c.id || k.id == c2.id;
+    CHECK(kids == 2 && br_node_child(e, c).id == 0, "children walked: %d", kids);
+    CHECK(br_node_child(e, (br_node){0}).id == p.id, "the first top-level node");
+    br_mat m = br_mat_make(e, &(br_matdesc){.metallic = 1});
+    br_matdesc md = br_mat_get(e, m);
+    CHECK(md.metallic == 1 && md.roughness == 0.5f, "material read back with defaults: %f %f", md.metallic, md.roughness);
+    br_light l = br_light_make(e, &(br_lightdesc){.kind = BR_POINT, .intensity = 7});
+    CHECK(br_light_get(e, l).intensity == 7, "light read back");
     // the parent moves; the child follows without being touched
     br_move(e, p, BR_POS, &(br_motion){.kind = BR_RATE, .from = {10, 0, 0, 0}, .rate = {0, 0, 1}});
     br_update(e, 2);

@@ -109,7 +109,7 @@ static void alley_init(app *a)
     for (int i = 0; i < ALLEY_DRONES; i++) alley_drone(a, s, i, dm);
     s->drones_on = 1;
 
-    a->vd = (br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_BLOOM | BR_FOG | BR_SKY, .tonemap = BR_TONE_ACES,
+    a->vd = (br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_BLOOM | BR_FOG | BR_SKY | BR_PREPASS, .tonemap = BR_TONE_ACES,
                           .exposure = 1.4f, .bloom = 0.06f, .fog_density = 0.035f, .fog_height = 0, .fog_falloff = 0.25f,
                           .fog_color = {0.05f, 0.06f, 0.09f}, .ao_radius = 0.5f, .shadow_distance = 30,
                           .grade_gain = {0.97f, 1.0f, 1.06f}, .grade_saturation = 0.1f, .vignette = 0.4f};

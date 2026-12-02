@@ -105,6 +105,34 @@ of vertices, 64 MiB of indices) and the views' targets.
 11 ms; lean HMI shadow pass from 4.1 ms to 0.7 ms; bloom from 5.3 ms to
 2.4 ms (1080p); 256-light clustering from 4 ms to under 1 ms.
 
+**The demos** (`examples/`, `launcher --bench`, 1920x1080, means over
+300 frames of motion after 30 warm-up frames, wall time with `glFinish`):
+
+| Demo      | GPU ms | wall ms | CPU ms | drawn  | triangles |
+|-----------|-------:|--------:|-------:|-------:|----------:|
+| stilllife |   49.5 |    51.0 |   0.73 |     27 |     0.14M |
+| alley     |   54.7 |    56.5 |   0.98 |    148 |     0.18M |
+| plant     |   24.1 |    25.7 |   0.78 |    122 |     0.06M |
+| showroom  |   23.2 |    24.5 |   0.65 |     44 |     0.11M |
+| stress    |   24.8 |    36.3 |  10.6  | 55,177 |     0.97M |
+| plot      |   12.0 |     6.7 |   0.33 |     99 |     0.02M |
+| viewer    |   23.4 |    25.8 |   0.51 |     13 |     0.06M |
+
+The viewer is measured turning (its turntable); left alone it draws
+nothing (17 frames in 330: the refinement of the still picture, then
+idle). The plot's wall time is below its GPU time because it is idle
+between data updates. The viewer row and these were taken with the
+machine under other load (load average 20), so they read high: still life
+at 1280x720 32 ms, at 3840x2160 179 ms.
+
+The still life is the slowest picture per pixel: textured surfaces
+overlapping in depth, 2048 shadows close in, AO and bloom. Two changes for
+it: a depth prepass (the main pass from 86 to 20 ms) and triplanar
+textures reading only the projections that matter (the floor and walls
+from three samples to one); with a 2048 shadow map instead of 4096, 117
+ms became 49 ms. Still frames are refined afterwards, so the hero pictures
+cost nothing more to look at once the camera stops.
+
 ## Image quality
 
 - **Against brute force**: `tests/render.c` integrates the same model
