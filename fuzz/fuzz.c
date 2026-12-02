@@ -43,8 +43,12 @@ int LLVMFuzzerTestOneInput(uint8_t const *data, size_t size)
     for (int32_t i = 0; i < g.nanims && g.anims; i++) br_anim_play(e, g.anims[i], 0, 1, 1);
     br_update(e, 0.5);
     br_update(e, 1.5);
+    // rays through the middle of what was loaded, from above and in front
+    // (they build and walk the picking BVHs)
     br_hit hit;
-    br_raycast(e, (br_v3){0, 0, 10}, (br_v3){0, 0, -1}, 0, &hit);
+    br_v3 c = {(g.lo.x + g.hi.x) * 0.5f, (g.lo.y + g.hi.y) * 0.5f, (g.lo.z + g.hi.z) * 0.5f};
+    br_raycast(e, (br_v3){c.x + 0.01f, g.hi.y + 1, c.z + 0.02f}, (br_v3){0, -1, 0}, 0, &hit);
+    br_raycast(e, (br_v3){c.x + 0.03f, c.y + 0.01f, g.hi.z + 1}, (br_v3){0, 0, -1}, 0, &hit);
     br_gltf_drop(e, &g);
     br_update(e, 2.5);
     return 0;

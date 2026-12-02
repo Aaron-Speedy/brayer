@@ -56,7 +56,7 @@ pngs['png_grey2'] = png_z(11, 3, 0, 2, [bytes(rnd.randrange(256) for _ in range(
 pngs['png_interlaced'] = png_z(4, 4, 6, 8, [bytes(16) for _ in range(4)], 6, zlib.Z_DEFAULT_STRATEGY, interlace=1)
 
 for k, v in pngs.items():
-    open(os.path.join(out, k + '.bin'), 'wb').write(b'\x83' + v)
+    open(os.path.join(out, k + '.bin'), 'wb').write(b'\xa3' + v)
 
 # geometry: a quad (two triangles), uvs, normals, tangents, colors, a line
 pos = struct.pack('<12f', 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0)
@@ -123,14 +123,14 @@ def glb(d, b):
     body = struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(b), 0x004E4942) + b
     return b'glTF' + struct.pack('<II', 2, 12 + len(body)) + body
 
-for sel, name in ((0x00, 'glb_small'), (0x07, 'glb'), (0x0b, 'glb_big')):
+for sel, name in ((0x07, 'glb_tiny_scratch'), (0x23, 'glb'), (0x3f, 'glb_big')):
     open(os.path.join(out, name + '.bin'), 'wb').write(bytes([sel]) + glb(doc, buf))
 doc2 = json.loads(json.dumps(doc))
 doc2["buffers"] = [{"byteLength": len(buf), "uri": "data:application/octet-stream;base64," + base64.b64encode(buf).decode()}]
 doc2["images"] = [{"uri": "data:image/png;base64," + base64.b64encode(img).decode()}]
-open(os.path.join(out, 'gltf_text.bin'), 'wb').write(b'\x07' + json.dumps(doc2).encode())
+open(os.path.join(out, 'gltf_text.bin'), 'wb').write(b'\x2b' + json.dumps(doc2).encode())
 del doc2["scenes"], doc2["scene"]   # no scene: every node a root
-open(os.path.join(out, 'gltf_noscene.bin'), 'wb').write(b'\x05' + json.dumps(doc2).encode())
+open(os.path.join(out, 'gltf_noscene.bin'), 'wb').write(b'\x29' + json.dumps(doc2).encode())
 # a larger mesh: a 32 x 32 grid of quads, 32-bit indices, normals to be
 # computed, uvs as normalized shorts, colors as normalized bytes
 N = 33
@@ -172,7 +172,7 @@ gdoc["bufferViews"] += [{"buffer": 0, "byteOffset": off, "byteLength": 8}, {"buf
 gdoc["accessors"] += [{"bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR"},
                       {"bufferView": 6, "componentType": 5126, "count": 6, "type": "VEC4"}]
 gdoc["buffers"][0]["byteLength"] = len(gbuf)
-open(os.path.join(out, 'glb_grid.bin'), 'wb').write(b'\x07' + glb(gdoc, gbuf))
+open(os.path.join(out, 'glb_grid.bin'), 'wb').write(b'\x2f' + glb(gdoc, gbuf))
 gdoc["buffers"].append({"byteLength": 16, "uri": "external.bin"})   # a buffer that cannot be fetched
-open(os.path.join(out, 'glb_external.bin'), 'wb').write(b'\x07' + glb(gdoc, gbuf))
+open(os.path.join(out, 'glb_external.bin'), 'wb').write(b'\x2f' + glb(gdoc, gbuf))
 print('wrote', len(os.listdir(out)), 'seeds to', out)
