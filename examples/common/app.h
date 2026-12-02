@@ -328,6 +328,7 @@ static void app_label(app *a, br_v3 world, char const *text, br_v4 color)
 
 // Brayer calls this after tone mapping: the demo's labels go into the picture.
 static int app_ui_shot;   // --ui: offscreen pictures show the overlay and palette too
+static float app_zoom = 1;   // --zoom: the camera's distance times this for the picture (as the wheel)
 static void app_hud(app *a);
 
 static void app_overlay_hook(void *ctx, br_engine *e, br_view v, br_passinfo const *pi)
@@ -925,6 +926,12 @@ static int app_offscreen(app *a, char const *shot, char const *video, int bench,
         a->now = at;
         if (a->d->frame) a->d->frame(a, at);
         br_update(a->e, at);
+        if (app_zoom != 1) {   // (ends a camera path)
+            br_draw(a->e, a->view);
+            br_camera c = br_view_get_camera(a->e, a->view);
+            br_view_set_camera(a->e, a->view, (br_camera[]){br_orbit(c, 0, 0, app_zoom)}, 0);
+            br_update(a->e, at);
+        }
         for (int i = 0; i < 64 && br_draw(a->e, a->view); i++) br_update(a->e, at);
         rc = !(br_view_read(a->e, a->view, px) && br_writepng(shot, a->w, a->h, px));
         printf("%s: %dx%d at %.1f s\n", shot, a->w, a->h, at);
@@ -994,6 +1001,7 @@ static int app_main(demo const *const *all, int nall, int argc, char **argv)
         else if (!strcmp(argv[i], "--bench")) bench = 1;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &w, &h);
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) at = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--zoom") && i + 1 < argc) app_zoom = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--fps") && i + 1 < argc) fps = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -1007,7 +1015,7 @@ static int app_main(demo const *const *all, int nall, int argc, char **argv)
             return 0;
         } else {
             fprintf(stderr, "usage: %s [--demo name] [--shot out.png | --video out.mp4 | --bench] [--size WxH] [--at s] "
-                            "[--seconds s] [--fps n] [--frames n] [--do command] [--pick x,y] [--list]\n", argv[0]);
+                            "[--zoom k] [--seconds s] [--fps n] [--frames n] [--do command] [--pick x,y] [--list]\n", argv[0]);
             return 2;
         }
     }

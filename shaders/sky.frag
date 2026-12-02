@@ -34,9 +34,15 @@ vec3 br_bicubic(vec2 uv, vec2 size)
 
 void main()
 {
-    vec4 p = u_ivp * vec4(v_uv * 2.0 - 1.0, 0.5, 1.0);
-    vec4 q = u_ivp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
-    vec3 d = normalize(p.xyz / p.w - q.xyz / q.w);
+    // the direction from the projection and the camera's rotation only:
+    // never from points unprojected near the eye, whose difference loses
+    // its precision as the eye goes far from the origin (the sky broke up
+    // into facets on zooming out). Columns 2 of the projection carry the
+    // refinement jitter; an orthographic view looks straight ahead.
+    vec2 ndc = v_uv * 2.0 - 1.0;
+    vec3 dv = u_proj[3][3] != 0.0 ? vec3(0.0, 0.0, -1.0)
+                                 : vec3((ndc.x + u_proj[2][0]) / u_proj[0][0], (ndc.y + u_proj[2][1]) / u_proj[1][1], -1.0);
+    vec3 d = normalize(transpose(mat3(u_view)) * dv);
     vec3 c;
     if (u_image != 0) {
         // brayer's equirect mapping, as the environment bake
