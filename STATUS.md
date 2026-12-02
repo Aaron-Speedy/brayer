@@ -39,17 +39,17 @@ threads (`BR_THREADS=3`).
 
 | Scene, 1280x720          | GPU ms | wall ms | CPU draw ms | triangles |
 |--------------------------|-------:|--------:|------------:|----------:|
-| line (lean HMI view)     |   5.09 |    5.93 |        0.36 |     10k   |
-| line-rich (AO, bloom...) |   8.33 |    9.49 |        0.55 |     10k   |
-| cad (100k parts)         |  54.8  |   66.8  |       11.1  |    6.5M   |
-| game (256 lights)        |  19.6  |   22.5  |        1.9  |    0.37M  |
+| line (lean HMI view)     |   5.10 |    5.96 |        0.34 |     10k   |
+| line-rich (AO, bloom...) |   8.31 |    9.42 |        0.52 |     10k   |
+| cad (100k parts)         |  53.8  |   66.1  |       11.4  |    6.5M   |
+| game (256 lights)        |  19.9  |   22.9  |        2.0  |    0.37M  |
 
 | Scene, 1920x1080         | GPU ms | wall ms | CPU draw ms |
 |--------------------------|-------:|--------:|------------:|
-| line (lean HMI view)     |   8.75 |    9.73 |        0.41 |
-| line-rich                |  16.7  |   18.2  |        0.68 |
-| cad (100k parts)         |  69.1  |   84.8  |       14.9  |
-| game (256 lights)        |  37.8  |   41.0  |        2.1  |
+| line (lean HMI view)     |   8.75 |    9.73 |        0.42 |
+| line-rich                |  16.7  |   18.0  |        0.67 |
+| cad (100k parts)         |  68.6  |   81.1  |       11.6  |
+| game (256 lights)        |  38.4  |   41.8  |        2.2  |
 
 - line: the plating line (40 tanks, rails, two hoists and a shuttle on
   `br_move` motions, labels, walkway lines), `BR_SHADOWS | BR_GRID`, 4x
@@ -65,19 +65,20 @@ threads (`BR_THREADS=3`).
 
 ### Idle
 
-Every scene, after motion stops and refinement finishes: **0.17 to 0.40
+Every scene, after motion stops and refinement finishes: **0.16 to 0.40
 microseconds** of CPU per `br_update` + `br_draw`, **no GPU work**, 0 frames
 drawn in 100,000 calls, `br_wake` returns +infinity.
 
 The HMI duty cycle (`bench hmi-loop`, 1920x1080, 20 s: one hoist move at 2
 s lasting about 4.5 s, the host sleeping until `br_wake` or 1 Hz
-housekeeping): **410 frames drawn, 422 wakeups, 453 ms of process CPU in
-20 s (2.3% of one core) including shader compilation**; the 13.5 s of
+housekeeping): **410 frames drawn, 422 wakeups, 463 ms of process CPU in
+20 s (2.3% of one core) including shader compilation**; panel-shop-2 gives
+the same (405 frames, 477 ms); the 13.5 s of
 stillness cost 12 wakeups and no drawing.
 
 ### Memory
 
-Process RSS 168 to 180 MiB, of which the Mesa driver is most (radeonsi
+Process RSS 168 to 181 MiB, of which the Mesa driver is most (radeonsi
 and its compiler); the engine's own arena for 120k nodes is about 50 MiB.
 GPU memory 217 to 335 MiB, mostly the fixed geometry buffers asked for in
 `br_desc` (64 MiB of vertices and 64 MiB of indices in the benchmark) and
