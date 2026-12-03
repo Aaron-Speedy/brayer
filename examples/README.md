@@ -61,7 +61,8 @@ examples/build/viewer model.glb --shot part.png --pick 0.5,0.45 --do "isolate"
 ```
 
 `--at` is the time in seconds the picture is taken at; still pictures wait
-for refinement to finish. `--do` runs the first palette command matching
+for refinement to finish. `--zoom k` moves the camera k times as far out
+(as the wheel does). `--do` runs the first palette command matching
 its words; `--pick x,y` clicks at fractions of the picture; `--ui` draws
 the overlay into the picture and `--palette words` the palette as well.
 Videos are piped to ffmpeg (libx264).
