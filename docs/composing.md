@@ -108,3 +108,41 @@ br_move(e, hoist, BR_POS, &(br_motion){.kind = BR_RATE, .start = t,
     .from = {3.0f, 0, 0, 0}, .rate = {1.2f, 0, 0, 0}, .limited = 1,
     .lo = {0, 0, 0, 0}, .hi = {9, 0, 0, 0}, .soft = 0.3f, .blend = 0.25f});
 ```
+
+## Camera paths
+
+A fly-through or a turntable is stated once too (since 1.1): keys, the
+time each is reached, and whether to loop. Positions and targets follow
+Catmull-Rom curves, field of view and ortho size change linearly, and
+`br_wake` keeps the host drawing while the camera moves.
+`br_view_set_camera` ends the path (a click to orbit, say).
+
+```c
+br_camera keys[3] = {{.position = {6, 2, 0}, .target = {0, 1, 0}},
+                     {.position = {0, 3, 6}, .target = {0, 1, 0}},
+                     {.position = {-6, 2, 0}, .target = {0, 1, 0}}};
+float at[3] = {0, 4, 8};
+br_view_camera_path(e, view, keys, at, 3, now, 1);   // looping
+```
+
+## The tree, and reading back
+
+Nodes form a tree. `br_node_child` gives a node's first child (of
+`(br_node){0}`, the first top-level node) and `br_node_next` its next
+sibling; both give `{0}` at the end. A loaded glTF model is a subtree, so
+this is how to find its parts, hide all but one, or label them.
+
+```c
+static void hide_all_but(br_engine *e, br_node n, br_node keep)
+{
+    for (br_node c = br_node_child(e, n); c.id; c = br_node_next(e, c)) {
+        if (c.id != keep.id) br_node_set_flags(e, c, BR_HIDDEN);
+        hide_all_but(e, c, keep);
+    }
+}
+```
+
+`br_mat_get` and `br_light_get` return a material's or light's
+description, to change one field and set it again (a flickering fire is
+`br_light_get`, a new intensity, `br_light_set`).
+

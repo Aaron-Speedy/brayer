@@ -12,6 +12,32 @@ mapping (textures laid by world position, no uvs needed: good for
 generated geometry). Any zero takes the default. Materials can be changed
 at any time with `br_mat_set`; nodes see the change at the next frame.
 
+## Color grading
+
+A view can grade its picture after tone mapping (since 1.1):
+`grade_gain` (white balance, a multiplier per channel), `grade_saturation`
+and `grade_contrast` (added to 1), and `vignette` (0 to 1). Grading
+touches lit pixels only, so display colors (unlit materials, lines,
+outlines) stay exact, and a view with none pays nothing for it.
+
+```c
+br_view v = br_view_make(e, &(br_viewdesc){.features = BR_SHADOWS | BR_SKY,
+    .tonemap = BR_TONE_ACES, .grade_gain = {1.04f, 1, 0.94f},
+    .grade_saturation = 0.08f, .grade_contrast = 0.06f, .vignette = 0.35f});
+```
+
+## Picture environments
+
+`br_env_set` with `BR_ENV_IMAGE` takes an equirectangular HDR picture. It
+lights the scene through a small prefiltered cube, and with `BR_SKY` it is
+the background, drawn from the picture itself at its own resolution. The
+picture stays on the GPU with mips: 8 bytes a texel and a third more (a
+4096 by 2048 picture is 85 MiB). For a sharp sky, give it about as many
+texels a radian as the screen has pixels a radian: `width / 2 pi` against
+`height / (2 tan(fov / 2))`. 4096 wide gives 652; a 1080p view with a 60
+degree field needs 935, a long lens more. The sky depends only on the
+view's direction, at any distance from the origin.
+
 ## Material code
 
 A shader made with `br_shader_make` adds your GLSL 4.50 to brayer's mesh

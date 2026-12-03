@@ -1,7 +1,36 @@
 # Status
 
-Version 1.0.0. Every number here is measured; the commands that repeat
-them are in `docs/performance.md`.
+Version 1.1.0 on master (1.0.0 is tagged `v1.0.0`). Every number here is
+measured; the commands that repeat them are in `docs/performance.md`.
+
+## The 1.1.0 release checklist
+
+1.0 is done (below). 1.1 adds to it without breaking it:
+
+- [x] Compatible with 1.0: additions only (grading fields, camera paths,
+      `br_mat_get`, `br_light_get`, `br_node_child`, `br_node_next`); no
+      signature, field order or meaning changed; `BRAYER_VERSION` 1.1.0.
+- [x] Fixes, each with a test that fails without it: the refinement NaN;
+      the blurred picture background (bands at 0.7 degrees must keep
+      their contrast); the sky breaking up far from the origin (the sky
+      from 1 km to 1000 km out must not change).
+- [x] Every addition in the header and the guides (`docs/composing.md`:
+      camera paths, the tree, reading back; `docs/customizing.md`:
+      grading, picture environments), the guides' C compiled.
+- [x] `run.sh` passes: gcc, clang, avcc 1.1; CPU tests (54 checks) and
+      GPU tests (53 checks) under the sanitizers; the fuzz corpus.
+- [x] Examples: seven demos and a launcher (`examples/`), CC0 assets
+      fetched, not committed (`THIRD-PARTY.md`); a gallery rendered
+      offscreen (`docs/gallery/`); each demo measured on the Vega 3.
+- [x] The 1.0 benchmark scenes on the Vega 3 against `v1.0.0`, back to
+      back on panel-shop-3 at 1920x1080: no regression. GPU: line 9.83 to
+      9.98 ms, line-rich 18.97 to 18.93, cad 79.1 to 73.6, game 43.5 to
+      39.2. CPU draw, three alternating runs: line 0.306 to 0.282 ms,
+      line-rich 0.485 to 0.483 (a single run's +24% was noise). The HMI
+      loop's CPU over 20 s: 461 to 442 ms. (panel-shop-3 reads about 12%
+      slower on the GPU than panel-shop-1, where the baseline was taken.)
+- [x] Tag `v1.1.0`.
+
 
 ## The 1.0 checklist
 
@@ -48,7 +77,7 @@ Release engineering:
       fuzz corpus replayed under ASan and UBSan.
 - [x] Image-diff tests against goldens with tolerances, a CPU reference
       integrator, a white furnace, exact display colors, and checks of
-      every option (48 checks); CPU tests (44 checks).
+      every option (48 checks at 1.0, 53 now); CPU tests (44 at 1.0, 54 now).
 - [x] Fuzzed loaders (glTF, GLB, JSON, accessors, animations, PNG,
       inflate) with allocation failure injection; seeds and corpus
       checked in, made from brayer's own inputs.
