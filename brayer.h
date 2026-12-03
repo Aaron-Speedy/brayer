@@ -161,8 +161,8 @@
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
 #define BRAYER_VERSION_MINOR 3
-#define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.3.0"
+#define BRAYER_VERSION_PATCH 1
+#define BRAYER_VERSION "1.3.1"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -889,7 +889,10 @@ char const *br_hostgl_renderer(void);
 // toolkit's window): call it before brayer's calls once the other has been
 // current. Returns 1 when brayer's context is current after (for e, when
 // given: its objects are there). Calls made while another context is
-// current are reported (BR_D_GL) and do nothing.
+// current are reported (BR_D_GL) and do nothing. A toolkit that made its
+// own context current before and still believes it is (SDL's accelerated
+// window surface) then draws into brayer's: give it its context back after
+// brayer's calls (SDL: SDL_GL_MakeCurrent(window, NULL)).
 int32_t br_hostgl_current(br_engine *);
 // Workers on pthreads: n threads (0: one per processor).
 br_workers const *br_hostthreads(int32_t n);
@@ -5354,7 +5357,11 @@ enum {
     BR__GL_RENDERER = 0x1F01, BR__GL_PACK_ALIGNMENT = 0x0D05, BR__GL_UNPACK_ALIGNMENT = 0x0CF5,
     BR__GL_PIXEL_PACK_BUFFER = 0x88EB, BR__GL_READ_FRAMEBUFFER = 0x8CA8, BR__GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
     BR__GL_ALREADY_SIGNALED = 0x911A, BR__GL_CONDITION_SATISFIED = 0x911C, BR__GL_MAP_READ_BIT = 0x0001,
-    BR__GL_CLIENT_STORAGE_BIT = 0x0200, BR__GL_BUFFER_SIZE = 0x8764,
+    BR__GL_CLIENT_STORAGE_BIT = 0x0200, BR__GL_BUFFER_SIZE = 0x8764, BR__GL_PIXEL_UNPACK_BUFFER = 0x88EC,
+    BR__GL_UNPACK_ROW_LENGTH = 0x0CF2, BR__GL_UNPACK_SKIP_ROWS = 0x0CF3, BR__GL_UNPACK_SKIP_PIXELS = 0x0CF4,
+    BR__GL_UNPACK_SKIP_IMAGES = 0x806D, BR__GL_UNPACK_IMAGE_HEIGHT = 0x806E, BR__GL_PACK_ROW_LENGTH = 0x0D02,
+    BR__GL_PACK_SKIP_ROWS = 0x0D03, BR__GL_PACK_SKIP_PIXELS = 0x0D04, BR__GL_PACK_SKIP_IMAGES = 0x806B,
+    BR__GL_PACK_IMAGE_HEIGHT = 0x806C,
     BR__GL_TEXTURE_MAX_LEVEL = 0x813D, BR__GL_MAX_SAMPLES = 0x8D57, BR__GL_SCISSOR_TEST = 0x0C11,
 };
 
@@ -5397,6 +5404,7 @@ struct br__gl {
     b32      dfg_done;
     unsigned sentinel;                // a buffer of a size no one else uses: is brayer's context current?
     b32      foreign;                 // another context was current at the last check (reported once)
+    b32      stray;                   // GL errors were found left by other code (reported once per engine)
 };
 
 typedef struct br__vgl {
@@ -5463,7 +5471,42 @@ static b32 br__gl_here(br_engine *e, char const *what)
     br__glf *f = &g->f;
     int sz = 0;
     if (f->IsBuffer(g->sentinel)) f->GetNamedBufferParameteriv(g->sentinel, BR__GL_BUFFER_SIZE, &sz);
-    if (sz == BR__SENTINEL) { g->foreign = 0; return 1; }
+    if (sz == BR__SENTINEL) {
+        g->foreign = 0;
+        // errors other code left in brayer's context are cleared, so they are
+        // not taken for brayer's own (reported after its calls), and said
+        // once: another renderer has been drawing in this context
+        unsigned err = f->GetError();
+        if (err) {
+            for (int i = 0; i < 32 && f->GetError(); i++) {}
+            if (!g->stray) {
+                static char const mid[] = ": GL errors were left in brayer's context by other code (first 0x";
+                static char const tail[] = "), cleared. Another renderer drew in it: a toolkit whose idea of the current context went "
+                                           "stale (after brayer's calls, have it make its own current again, e.g. "
+                                           "SDL_GL_MakeCurrent(window, NULL))";
+                char msg[64 + sizeof mid + 8 + sizeof tail];
+                size_t n = strlen(what) < 63 ? strlen(what) : 63, k;
+                memcpy(msg, what, n);
+                memcpy(msg + n, mid, sizeof mid - 1);
+                k = n + sizeof mid - 1;
+                for (int d = 12; d >= 0; d -= 4) msg[k++] = "0123456789abcdef"[(err >> d) & 15];
+                memcpy(msg + k, tail, sizeof tail);
+                br__diag(e, BR_D_GL, msg);
+            }
+            g->stray = 1;
+        }
+        // the state brayer's uploads and reads depend on, which other code
+        // in this context may have changed: whole rows, no skips, no pixel
+        // buffers in the way of client memory
+        static unsigned const zero[] = {BR__GL_UNPACK_ROW_LENGTH, BR__GL_UNPACK_SKIP_ROWS, BR__GL_UNPACK_SKIP_PIXELS,
+                                        BR__GL_UNPACK_SKIP_IMAGES, BR__GL_UNPACK_IMAGE_HEIGHT, BR__GL_PACK_ROW_LENGTH,
+                                        BR__GL_PACK_SKIP_ROWS, BR__GL_PACK_SKIP_PIXELS, BR__GL_PACK_SKIP_IMAGES, BR__GL_PACK_IMAGE_HEIGHT};
+        for (int i = 0; i < (int)BR__COUNT(zero); i++) f->PixelStorei(zero[i], 0);
+        f->BindBuffer(BR__GL_PIXEL_UNPACK_BUFFER, 0);
+        f->BindBuffer(BR__GL_PIXEL_PACK_BUFFER, 0);
+        f->Enable(BR__GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        return 1;
+    }
     if (!g->foreign) {
         static char const tail[] = ": the current GL context is not brayer's (another made current on this thread?); "
                                    "nothing done: make brayer's current again (br_hostgl_current, hosted)";

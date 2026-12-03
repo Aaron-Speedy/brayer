@@ -488,6 +488,19 @@ static void test_foreign_context(void)
     br_view_set_camera(e, v, &cam, 0);
     shoot(e, v, 2, px);
     CHECK(!memcmp(px, px2, sizeof px) && ndiag == before, "and draws again, the same picture");
+    // a toolkit that still believes its own context current draws in
+    // brayer's (SDL's accelerated surface after br_hostgl_current): it
+    // leaves an error and its pixel-store state
+    void (*bindbuf)(unsigned, unsigned) = (void (*)(unsigned, unsigned))glproc(0, "glBindBuffer");
+    void (*pstore)(unsigned, int) = (void (*)(unsigned, int))glproc(0, "glPixelStorei");
+    bindbuf(0x8892, 4000);   // a name brayer's context never made: INVALID_OPERATION
+    pstore(0x0D02, W + 7);   // PACK_ROW_LENGTH
+    pstore(0x0D03, 3);       // PACK_SKIP_ROWS
+    pstore(0x0CF2, 13);      // UNPACK_ROW_LENGTH
+    shoot(e, v, 2, px);
+    CHECK(!memcmp(px, px2, sizeof px) && ndiag == before + 1, "another renderer's error and pixel store: the same picture, said once (%d)",
+          ndiag - before);
+    ndiag = before;
     destroy(dpy, other);
     br_freechain(&a);
     dlclose(lib);

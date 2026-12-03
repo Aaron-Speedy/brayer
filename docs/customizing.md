@@ -146,6 +146,20 @@ the call, and does nothing. It never draws into, or deletes objects of,
 the other context. A frame where nothing changed is not checked and
 stays free.
 
+Switching contexts behind a toolkit's back has a second half: the
+toolkit still believes its own context current, and its next present
+draws into brayer's. SDL3 does this with its accelerated window surface
+(`SDL_FRAMEBUFFER_ACCELERATION`): it skips its make-current call, its
+present fails in brayer's context with `GL_INVALID_OPERATION`, and the
+window is not updated. After brayer's calls, give the toolkit its context
+back the way it can see, before it presents; with SDL,
+`SDL_GL_MakeCurrent(window, NULL)` (SDL then makes its own current
+again). Since 1.3.1 brayer guards its side: it clears errors it finds
+left in its context and reports them once (`BR_D_GL`, "left in brayer's
+context by other code"), and it resets the pixel-store state and pixel
+buffer bindings its uploads and reads depend on, so the picture stays
+right; the toolkit's present still fails until the host does its part.
+
 ## Showing the picture through the CPU
 
 A host whose screen is not a GL context (a software compositor, a remote

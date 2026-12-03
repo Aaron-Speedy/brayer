@@ -3,6 +3,19 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.3.1
+
+Fixed:
+
+- GL errors after `br_draw` when another renderer drew in brayer's
+  context, as SDL3's accelerated window surface does after
+  `br_hostgl_current` (SDL still believes its own context current). Brayer
+  now clears errors it finds left in its context and reports them once
+  (`BR_D_GL`, saying what the host must do: give the toolkit its context
+  back after brayer's calls; with SDL, `SDL_GL_MakeCurrent(window, NULL)`),
+  and resets the pixel-store state and pixel buffer bindings its uploads
+  and reads depend on, which such a renderer leaves changed.
+
 ## 1.3.0
 
 Added (compatible with 1.2):

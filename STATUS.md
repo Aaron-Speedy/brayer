@@ -1,8 +1,22 @@
 # Status
 
-Version 1.3.0 on master (`v1.0.0` to `v1.2.0` are tagged). Every number
+Version 1.3.1 on master (`v1.0.0` to `v1.3.0` are tagged). Every number
 here is measured; the commands that repeat them are in
 `docs/performance.md`.
+
+## 1.3.1
+
+- [x] SDL3's accelerated window surface after `br_hostgl_current`
+      (Core3): reproduced headless (SDL's offscreen driver, forced
+      `opengl` surface). Not shared state: SDL caches its current
+      context, so its present runs in brayer's context, fails there
+      (`GL_INVALID_OPERATION`), and leaves `UNPACK_ROW_LENGTH` set; the
+      error was then blamed on `br_draw`. The host gives SDL its context
+      back (`SDL_GL_MakeCurrent(window, NULL)`): no errors, pictures
+      identical. Brayer clears and reports stray errors once and resets
+      the pixel store it relies on. Tested: an error and a skewed pack
+      and unpack state left in brayer's context give the same picture and
+      one diagnostic (render: 67 checks; the same test on 1.3.0 fails 10).
 
 ## 1.3.0
 
