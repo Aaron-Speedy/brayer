@@ -313,6 +313,20 @@ static void test_env_image(void)
     }
     printf("  picture background: %d of %d pixels in the right band\n", good, n);
     CHECK(n > 50 && good >= n * 9 / 10, "the background is sharp: %d of %d pixels in the right band", good, n);
+    // the sky is at infinity: it depends on the view's direction, never on
+    // where the eye is (it broke into facets far from the origin)
+    memcpy(px2, px, sizeof px);
+    float dist[3] = {1e3f, 1e5f, 1e6f};
+    int worst = 0;
+    for (int k = 0; k < 3; k++) {
+        br_view_set_camera(e, v, &(br_camera){.position = {0, 0, dist[k]}, .target = {0, 0, dist[k] + 10}, .fov = 1.0471976f}, 0);
+        shoot(e, v, 0, px);
+        for (int i = 0; i < W * H * 4; i++) {
+            int d = abs((int)px[i] - (int)px2[i]);
+            if (d > worst) worst = d;
+        }
+    }
+    CHECK(worst <= 2, "the sky is the same from 1 km to 1000 km out: worst difference %d of 255", worst);
     br_freechain(&a);
 }
 

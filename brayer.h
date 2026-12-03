@@ -3808,15 +3808,18 @@ static br__cammats br__cammat(br__view *v, int32_t w, int32_t h, float jx, float
 static void br__ray(br__cammats const *m, float x, float y, br_v3 *o, br_v3 *d)
 {
     float nx = 2 * x / (float)m->w - 1, ny = 1 - 2 * y / (float)m->h;
-    br_v4 a = br__v4(nx, ny, 1, 1), b = br__v4(nx, ny, 0.25f, 1);   // reversed: 1 is near
-    br_v3 pa, pb;
+    br_v4 a = br__v4(nx, ny, 1, 1);   // the near plane (reversed: 1 is near): an orthographic ray's origin
     float const *q = m->ivp.m;
-    float wa = q[3] * a.x + q[7] * a.y + q[11] * a.z + q[15], wb = q[3] * b.x + q[7] * b.y + q[11] * b.z + q[15];
-    pa = br__mul(br__v3(q[0] * a.x + q[4] * a.y + q[8] * a.z + q[12], q[1] * a.x + q[5] * a.y + q[9] * a.z + q[13],
-                        q[2] * a.x + q[6] * a.y + q[10] * a.z + q[14]), 1 / wa);
-    pb = br__mul(br__v3(q[0] * b.x + q[4] * b.y + q[8] * b.z + q[12], q[1] * b.x + q[5] * b.y + q[9] * b.z + q[13],
-                        q[2] * b.x + q[6] * b.y + q[10] * b.z + q[14]), 1 / wb);
-    *d = br__norm(br__sub(pb, pa));
+    float wa = q[3] * a.x + q[7] * a.y + q[11] * a.z + q[15];
+    br_v3 pa = br__mul(br__v3(q[0] * a.x + q[4] * a.y + q[8] * a.z + q[12], q[1] * a.x + q[5] * a.y + q[9] * a.z + q[13],
+                              q[2] * a.x + q[6] * a.y + q[10] * a.z + q[14]), 1 / wa);
+    // the direction from the projection and the view's rotation alone, as
+    // the sky shader: the difference of two points unprojected near the
+    // eye loses its precision when the eye is far from the origin
+    float const *P = m->proj.m, *V = m->view.m;
+    br_v3 dv = P[15] != 0 ? br__v3(0, 0, -1) : br__v3((nx + P[8]) / P[0], (ny + P[9]) / P[5], -1);
+    *d = br__norm(br__v3(V[0] * dv.x + V[1] * dv.y + V[2] * dv.z, V[4] * dv.x + V[5] * dv.y + V[6] * dv.z,
+                         V[8] * dv.x + V[9] * dv.y + V[10] * dv.z));
     *o = m->proj.m[15] == 0 ? m->eye : pa;   // perspective: from the eye itself
 }
 
@@ -5138,9 +5141,15 @@ static char const *const br__glsl_sky_frag[] = {
     "\n"
     "void main()\n"
     "{\n"
-    "    vec4 p = u_ivp * vec4(v_uv * 2.0 - 1.0, 0.5, 1.0);\n"
-    "    vec4 q = u_ivp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);\n"
-    "    vec3 d = normalize(p.xyz / p.w - q.xyz / q.w);\n"
+    "    // the direction from the projection and the camera's rotation only:\n"
+    "    // never from points unprojected near the eye, whose difference loses\n"
+    "    // its precision as the eye goes far from the origin (the sky broke up\n"
+    "    // into facets on zooming out). Columns 2 of the projection carry the\n"
+    "    // refinement jitter; an orthographic view looks straight ahead.\n"
+    "    vec2 ndc = v_uv * 2.0 - 1.0;\n"
+    "    vec3 dv = u_proj[3][3] != 0.0 ? vec3(0.0, 0.0, -1.0)\n"
+    "                                 : vec3((ndc.x + u_proj[2][0]) / u_proj[0][0], (ndc.y + u_proj[2][1]) / u_proj[1][1], -1.0);\n"
+    "    vec3 d = normalize(transpose(mat3(u_view)) * dv);\n"
     "    vec3 c;\n"
     "    if (u_image != 0) {\n"
     "        // brayer's equirect mapping, as the environment bake\n"
@@ -5152,7 +5161,7 @@ static char const *const br__glsl_sky_frag[] = {
     "        dx.x -= round(dx.x);\n"
     "        dy.x -= round(dy.x);\n"
     "        vec2 size = vec2(textureSize(br_equirect, 0));\n"
-    "        float texels = max(length(dx * size), length(dy * size));\n"
+    "        float texels = max(length(dx * size), length(dy * size));\n",
     "        c = texels < 1.0 ? br_bicubic(uv, size) : textureGrad(br_equirect, uv, dx, dy).rgb;\n"
     "        c = c * u_intensity + br_sky_radiance(d, true) - br_sky_radiance(d, false);\n"
     "    } else {\n"

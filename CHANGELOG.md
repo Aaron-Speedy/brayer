@@ -35,6 +35,12 @@ Fixed:
   mips: 8 bytes a texel plus a third (a 4096x2048 picture: 85 MiB; 2k:
   21 MiB). The bake reads it at the cube's density, so a large picture's
   lighting is averaged instead of point sampled.
+- The sky broke into facets and streaks as the camera went far from the
+  origin (zooming out): its direction was the difference of two points
+  unprojected just in front of the eye, which loses its precision at large
+  coordinates. It now comes from the projection and the camera's rotation
+  only, so the sky depends on the view's direction alone. Picking rays had
+  the same flaw and the same fix.
 - Refinement: the first frame blended with whatever a new accumulation
   texture held, so a NaN left there by the driver (seen at some sizes)
   could take out a whole color channel for good. It now replaces it.
