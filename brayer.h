@@ -160,9 +160,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 1
+#define BRAYER_VERSION_MINOR 2
 #define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.1.0"
+#define BRAYER_VERSION "1.2.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -706,6 +706,31 @@ uint32_t br_view_texture(br_engine *, br_view);
 // Copies the last drawn picture to rgba (width*height*4 bytes, rows top
 // first). Waits for the GPU: for tests and screenshots, not every frame.
 int32_t  br_view_read(br_engine *, br_view, uint8_t *rgba);
+// Reading the picture back without waiting (since 1.2), for hosts that show
+// it through the CPU. br_view_read_begin, after a br_draw that drew, starts
+// copying that picture into a buffer the CPU can read, and returns at once
+// (1: started; 0: nothing drawn yet). br_view_read_end never waits: it
+// copies the newest picture whose copy has finished to rgba (width*height*4
+// bytes, rows top first, as br_view_read) and returns 1, or returns 0 when
+// none has finished since the last 1. So pictures arrive about a frame
+// late, in order, each at most once:
+//
+//     if (br_draw(e, v)) br_view_read_begin(e, v);
+//     if (br_view_read_end(e, v, rgba)) show(rgba);
+//
+// Two copies can be in flight. While both are and neither has finished,
+// br_draw on that view waits its turn (returns 0, keeps the change, and
+// br_wake still says now): drawing never outruns the GPU by more than two
+// pictures, so they arrive at the GPU's pace, not behind a queue of frames
+// nobody will see. A begin while both are in flight runs when one has been
+// read out, copying the newest picture by then; the last picture always
+// arrives. No call touches a buffer the GPU is writing. A copy begun
+// before the view's size changed is dropped (rgba is sized for the view as
+// it is described now), and so are copies the view's targets were rebuilt
+// under. Costs two buffers of width*height*4 bytes once used. Call
+// both on the thread that draws.
+int32_t  br_view_read_begin(br_engine *, br_view);
+int32_t  br_view_read_end(br_engine *, br_view, uint8_t *rgba);
 
 // Orbit-camera arithmetic for input handlers: turn by dx, dy radians about
 // the target, then move closer by zoom (1: same distance, 0.9: nearer).
@@ -1665,6 +1690,9 @@ static void br__gl_view_free(br_engine *, br__view *);
 static void br__gl_bake_now(br_engine *);
 static int32_t br__gl_draw(br_engine *, br__view *);
 static int32_t br__gl_read(br_engine *, br__view *, uint8_t *rgba);
+static int32_t br__gl_read_begin(br_engine *, br__view *);
+static int32_t br__gl_read_end(br_engine *, br__view *, uint8_t *rgba);
+static b32 br__gl_read_busy(br_engine *, br__view *);
 static uint32_t br__gl_view_texture(br__view *);
 
 static int32_t const br__tex_sizes[4] = {256, 512, 1024, 2048};
@@ -3638,6 +3666,20 @@ int32_t br_view_read(br_engine *e, br_view vh, uint8_t *rgba)
     return br__gl_read(e, v, rgba);
 }
 
+int32_t br_view_read_begin(br_engine *e, br_view vh)
+{
+    br__view *v = br__viewp(e, vh);
+    if (!v || !e->gl) return 0;
+    return br__gl_read_begin(e, v);
+}
+
+int32_t br_view_read_end(br_engine *e, br_view vh, uint8_t *rgba)
+{
+    br__view *v = br__viewp(e, vh);
+    if (!v || !rgba || !e->gl) return 0;
+    return br__gl_read_end(e, v, rgba);
+}
+
 br_stats br_view_stats(br_engine *e, br_view vh)
 {
     br__view *v = br__viewp(e, vh);
@@ -5266,7 +5308,14 @@ static char const *const br__glsl_sky_frag[] = {
     X(void, GetQueryObjectiv, (unsigned, unsigned, int *)) \
     X(void, GetQueryObjectui64v, (unsigned, unsigned, uint64_t *)) \
     X(void, Finish, (void)) \
-    X(void, PixelStorei, (unsigned, int))
+    X(void, Flush, (void)) \
+    X(void, PixelStorei, (unsigned, int)) \
+    X(void, ReadPixels, (int, int, int, int, unsigned, unsigned, void *)) \
+    X(void *, FenceSync, (unsigned, unsigned)) \
+    X(unsigned, ClientWaitSync, (void *, unsigned, uint64_t)) \
+    X(void, DeleteSync, (void *)) \
+    X(void *, MapNamedBufferRange, (unsigned, ptrdiff_t, ptrdiff_t, unsigned)) \
+    X(unsigned char, UnmapNamedBuffer, (unsigned))
 
 enum {
     BR__GL_DEPTH_TEST = 0x0B71, BR__GL_CULL_FACE = 0x0B44, BR__GL_BLEND = 0x0BE2, BR__GL_BACK = 0x0405,
@@ -5293,6 +5342,9 @@ enum {
     BR__GL_WRITE_ONLY = 0x88B9, BR__GL_TIMESTAMP = 0x8E28, BR__GL_QUERY_RESULT = 0x8866,
     BR__GL_QUERY_RESULT_AVAILABLE = 0x8867, BR__GL_MAJOR_VERSION = 0x821B, BR__GL_MINOR_VERSION = 0x821C,
     BR__GL_RENDERER = 0x1F01, BR__GL_PACK_ALIGNMENT = 0x0D05, BR__GL_UNPACK_ALIGNMENT = 0x0CF5,
+    BR__GL_PIXEL_PACK_BUFFER = 0x88EB, BR__GL_READ_FRAMEBUFFER = 0x8CA8, BR__GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
+    BR__GL_ALREADY_SIGNALED = 0x911A, BR__GL_CONDITION_SATISFIED = 0x911C, BR__GL_MAP_READ_BIT = 0x0001,
+    BR__GL_CLIENT_STORAGE_BIT = 0x0200,
     BR__GL_TEXTURE_MAX_LEVEL = 0x813D, BR__GL_MAX_SAMPLES = 0x8D57, BR__GL_SCISSOR_TEST = 0x0C11,
 };
 
@@ -5366,6 +5418,11 @@ typedef struct br__vgl {
     b32      qused[4];
     int64_t  frame;
     int64_t  bytes;
+    unsigned rb_buf[2];                        // readback: buffers, fences, sizes, order begun
+    void    *rb_sync[2];
+    int32_t  rb_w[2], rb_h[2];
+    int64_t  rb_seq[2], rb_next;
+    b32      rb_want;                          // a copy asked for while both were in flight
 } br__vgl;
 
 static void br__glcheck(br_engine *e, char const *where)
@@ -5804,6 +5861,10 @@ static void br__gl_view_release(br_engine *e, br__vgl *g)
     for (int i = 0; i < (int)BR__COUNT(t); i++) if (t[i]) f->DeleteTextures(1, &t[i]);
     for (int i = 0; i < (int)BR__COUNT(fb); i++) if (fb[i]) f->DeleteFramebuffers(1, &fb[i]);
     for (int i = 0; i < 4; i++) if (g->qused[i] || g->q[i][0]) f->DeleteQueries(BR_NPASSES + 1, g->q[i]);
+    for (int i = 0; i < 2; i++) {
+        if (g->rb_sync[i]) f->DeleteSync(g->rb_sync[i]);
+        if (g->rb_buf[i]) f->DeleteBuffers(1, &g->rb_buf[i]);
+    }
     memset(g, 0, sizeof *g);
 }
 
@@ -7410,6 +7471,90 @@ static int32_t br__gl_read(br_engine *e, br__view *v, uint8_t *rgba)
     return 1;
 }
 
+// Asynchronous readback: the picture copied into a pixel-pack buffer behind
+// a fence; read out once the fence has passed, never waiting for it.
+static void br__gl_read_copy(br_engine *e, br__vgl *g, int s)
+{
+    br__glf *f = &e->gl->f;
+    iz n = (iz)g->w * g->h * 4;
+    if (!g->rb_buf[s]) {
+        f->CreateBuffers(1, &g->rb_buf[s]);
+        f->NamedBufferStorage(g->rb_buf[s], (ptrdiff_t)n, 0, BR__GL_MAP_READ_BIT | BR__GL_CLIENT_STORAGE_BIT);
+        g->bytes += n;
+    }
+    f->BindFramebuffer(BR__GL_READ_FRAMEBUFFER, g->out_fbo);
+    f->BindBuffer(BR__GL_PIXEL_PACK_BUFFER, g->rb_buf[s]);
+    f->PixelStorei(BR__GL_PACK_ALIGNMENT, 1);
+    f->ReadPixels(0, 0, g->w, g->h, BR__GL_RGBA, BR__GL_UNSIGNED_BYTE, 0);
+    f->BindBuffer(BR__GL_PIXEL_PACK_BUFFER, 0);
+    f->BindFramebuffer(BR__GL_READ_FRAMEBUFFER, 0);
+    g->rb_sync[s] = f->FenceSync(BR__GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    f->Flush();   // the fence reaches the GPU even if nothing else is sent
+    g->rb_w[s] = g->w;
+    g->rb_h[s] = g->h;
+    g->rb_seq[s] = ++g->rb_next;
+    g->rb_want = 0;
+    br__glcheck(e, "br_view_read_begin");
+}
+
+// Both copies in flight and neither finished: the GPU is two pictures
+// behind, and a picture drawn now could only be dropped or queued behind
+// them. (Copies finished but never read out hold nothing up.)
+static b32 br__gl_read_busy(br_engine *e, br__view *v)
+{
+    br__vgl *g = v->g;
+    if (!g || !g->rb_sync[0] || !g->rb_sync[1]) return 0;
+    br__glf *f = &e->gl->f;
+    for (int s = 0; s < 2; s++) {
+        unsigned r = f->ClientWaitSync(g->rb_sync[s], 0, 0);
+        if (r == BR__GL_ALREADY_SIGNALED || r == BR__GL_CONDITION_SATISFIED) return 0;
+    }
+    return 1;
+}
+
+static int32_t br__gl_read_begin(br_engine *e, br__view *v)
+{
+    br__vgl *g = v->g;
+    if (!g || !g->built || !v->ever) return 0;
+    if (g->rb_sync[0] && g->rb_sync[1]) { g->rb_want = 1; return 1; }   // run by the next end that frees one
+    br__gl_read_copy(e, g, g->rb_sync[0] ? 1 : 0);
+    return 1;
+}
+
+static int32_t br__gl_read_end(br_engine *e, br__view *v, uint8_t *rgba)
+{
+    br__vgl *g = v->g;
+    if (!g || !g->built) return 0;
+    br__glf *f = &e->gl->f;
+    int32_t w = BR__CLAMP(v->d.width, 1, 16384), h = BR__CLAMP(v->d.height, 1, 16384);
+    int best = -1;
+    for (int s = 0; s < 2; s++) {
+        if (!g->rb_sync[s]) continue;
+        if (g->rb_w[s] != w || g->rb_h[s] != h) {   // begun at another size
+            f->DeleteSync(g->rb_sync[s]);
+            g->rb_sync[s] = 0;
+            continue;
+        }
+        unsigned r = f->ClientWaitSync(g->rb_sync[s], 0, 0);   // no flush, no wait: a query
+        if ((r == BR__GL_ALREADY_SIGNALED || r == BR__GL_CONDITION_SATISFIED) && (best < 0 || g->rb_seq[s] > g->rb_seq[best]))
+            best = s;
+    }
+    if (best < 0) return 0;
+    // the newest finished copy; any older one is stale now
+    for (int s = 0; s < 2; s++)
+        if (g->rb_sync[s] && g->rb_seq[s] <= g->rb_seq[best] && s != best) { f->DeleteSync(g->rb_sync[s]); g->rb_sync[s] = 0; }
+    iz row = (iz)w * 4;
+    uint8_t const *p = (uint8_t const *)f->MapNamedBufferRange(g->rb_buf[best], 0, (ptrdiff_t)(row * h), BR__GL_MAP_READ_BIT);
+    if (p)   // rows bottom first to top first, copied once
+        for (int32_t y = 0; y < h; y++) memcpy(rgba + (iz)y * row, p + (iz)(h - 1 - y) * row, (size_t)row);
+    f->UnmapNamedBuffer(g->rb_buf[best]);
+    f->DeleteSync(g->rb_sync[best]);
+    g->rb_sync[best] = 0;
+    if (g->rb_want && g->w == w && g->h == h) br__gl_read_copy(e, g, best);   // the copy asked for meanwhile
+    br__glcheck(e, "br_view_read_end");
+    return p != 0;
+}
+
 int32_t br_draw(br_engine *e, br_view vh)
 {
     br__view *v = br__viewp(e, vh);
@@ -7424,6 +7569,7 @@ int32_t br_draw(br_engine *e, br_view vh)
         v->refine = v->d.refine_frames > 0 ? v->d.refine_frames : 16;
         return changed;
     }
+    if (br__gl_read_busy(e, v)) return 0;   // the GPU is behind: the picture waits, its change kept
     return br__gl_draw(e, v);
 }
 

@@ -5,6 +5,8 @@
 // br_draw cost when there is nothing to do), memory.
 //
 //   bench [line|line-rich|cad|game|all] [width height] [frames]
+//   bench readback [width height]   a turning cube shown through the CPU:
+//                                   br_view_read against read_begin/end
 #define BRAYER_IMPLEMENTATION
 #define BRAYER_HOSTED
 #include "../brayer.h"
@@ -194,6 +196,47 @@ static void hmi_loop(int w, int h)
     br_freechain(&a);
 }
 
+// A host that shows the picture through the CPU (a software compositor's
+// box): a turning cube, 3 s each way, counting pictures delivered.
+static void readback(int w, int h)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_host host = {0};
+    host.glproc = br_hostgl();
+    host.diag = diag;
+    br_engine *e = br_new(&a, 0, &host);
+    br_node cube = br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}),
+                                                  .mat = br_mat_make(e, &(br_matdesc){.color = {0.8f, 0.4f, 0.2f, 1}, .roughness = 0.5f})});
+    br_move(e, cube, BR_ROT, &(br_motion){.kind = BR_RATE, .rate = {0, 1, 0, 0}});
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.7f, -0.6f}, .intensity = 3, .shadows = 1});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = w, .height = h, .features = BR_SHADOWS | BR_SKY});
+    br_view_set_camera(e, v, &(br_camera){.position = {2.5f, 2, 3}, .target = {0, 0, 0}}, 0);
+    uint8_t *rgba = malloc((size_t)w * h * 4);
+    for (int mode = 0; mode < 2; mode++) {
+        double t0 = br_hostclock(0), now = 0;
+        int drawn = 0, shown = 0, bad = 0;
+        while ((now = br_hostclock(0) - t0) < 3) {
+            br_update(e, 100 * mode + now);
+            int got;
+            if (mode == 0) got = br_draw(e, v) && ++drawn && br_view_read(e, v, rgba);
+            else {
+                if (br_draw(e, v)) { drawn++; br_view_read_begin(e, v); }
+                got = br_view_read_end(e, v, rgba);
+            }
+            if (got) {
+                shown++;
+                uint8_t const *c = rgba + ((size_t)(h / 2) * w + w / 2) * 4;   // the cube is in the middle
+                bad += !(c[0] > c[2]);
+            }
+        }
+        printf("readback  %dx%d  %s: %.1f pictures shown a second (%d drawn, %d shown in 3 s%s)\n", w, h,
+               mode ? "br_view_read_begin/end" : "br_draw + br_view_read", shown / 3.0, drawn, shown, bad ? ", SOME WRONG" : "");
+    }
+    free(rgba);
+    br_free(e);
+    br_freechain(&a);
+}
+
 int main(int argc, char **argv)
 {
     char const *which = argc > 1 ? argv[1] : "all";
@@ -203,6 +246,7 @@ int main(int argc, char **argv)
     glfinish = (void (*)(void))br_hostgl()(0, "glFinish");
     printf("brayer bench on %s\n", br_hostgl_renderer());
     if (!strcmp(which, "hmi-loop")) { hmi_loop(w, h); return 0; }
+    if (!strcmp(which, "readback")) { readback(w, h); return 0; }
     char const *all[] = {"line", "line-rich", "cad", "game"};
     for (int i = 0; i < 4; i++)
         if (!strcmp(which, "all") || !strcmp(which, all[i])) run(all[i], w, h, frames);

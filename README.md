@@ -6,7 +6,7 @@ with integrated Vega 3) and for pictures that are mostly still. When
 nothing changes, a frame costs a fraction of a microsecond and no GPU work,
 and the engine tells the host when it next needs to draw.
 
-Version 1.1.0 (see `CHANGELOG.md`; the compatibility promise is at the
+Version 1.2.0 (see `CHANGELOG.md`; the compatibility promise is at the
 top of `brayer.h`).
 
 A brayer is the printer's ink roller: it lays an even coat over every

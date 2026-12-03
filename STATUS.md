@@ -1,7 +1,25 @@
 # Status
 
-Version 1.1.0 on master (1.0.0 is tagged `v1.0.0`). Every number here is
-measured; the commands that repeat them are in `docs/performance.md`.
+Version 1.2.0 on master (`v1.0.0` and `v1.1.0` are tagged). Every number
+here is measured; the commands that repeat them are in
+`docs/performance.md`.
+
+## 1.2.0
+
+- [x] `br_view_read_begin` and `br_view_read_end` (asynchronous readback,
+      asked for by Core3's view3d box), an addition only. Tested: the
+      same bytes as `br_view_read`; each picture once, in order, the last
+      always; a copy begun before a resize dropped; a heavy frame asked
+      for at once is not there yet and the answer takes under 1 ms.
+- [x] `run.sh` passes (CPU 54 checks, GPU 62) on Renoir; avcc on vigor.
+- [x] Measured (`bench readback`, a turning cube, pictures shown a
+      second, `br_view_read` against begin/end):
+
+      | GPU              | 1920x1080   | 800x600     |
+      |------------------|-------------|-------------|
+      | Intel UHD 620    | 67 to 110   | 189 to 375  |
+      | AMD Renoir       | 45 to 146   | 124 to 215  |
+      | AMD Vega 3       | 41 to 79    | 83 to 124   |
 
 ## The 1.1.0 release checklist
 

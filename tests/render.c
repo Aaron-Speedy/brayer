@@ -330,6 +330,111 @@ static void test_env_image(void)
     br_freechain(&a);
 }
 
+// Reading back without waiting (1.2): the same bytes as br_view_read, each
+// picture once and in order, a copy begun before a resize dropped, and
+// neither call ever waiting for the GPU.
+static int read_wait(br_engine *e, br_view v, uint8_t *out)   // polls; a test may wait, brayer does not
+{
+    double t0 = br_hostclock(0);
+    while (br_hostclock(0) - t0 < 3)
+        if (br_view_read_end(e, v, out)) return 1;
+    return 0;
+}
+
+static void test_async_read(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_spheres(e, 0x2f6fb0);
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.6f, -0.7f}, .intensity = 3});
+    static uint8_t ref_a[W * H * 4], ref_b[W * H * 4], got[W * H * 4];
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_SKY});
+    CHECK(!br_view_read_begin(e, v) && !br_view_read_end(e, v, got), "nothing to read before a draw");
+    br_view_set_camera(e, v, &(br_camera){.position = {0, 2, 7.5f}}, 0);
+    br_update(e, 0);
+    br_draw(e, v);
+    br_view_read(e, v, ref_a);
+    CHECK(br_view_read_begin(e, v), "a read begins after a draw");
+    CHECK(read_wait(e, v, got) && !memcmp(got, ref_a, sizeof got), "the same bytes as br_view_read");
+    CHECK(!br_view_read_end(e, v, got), "each picture once");
+    // two in flight: whatever arrives arrives in order, the newer last
+    br_draw(e, v);   // (unchanged: drawn again only if needed)
+    br_view_set_camera(e, v, &(br_camera){.position = {3, 2, 6.5f}}, 0);
+    br_update(e, 1);
+    br_draw(e, v);
+    br_view_read_begin(e, v);
+    br_view_set_camera(e, v, &(br_camera){.position = {-3, 2, 6.5f}}, 0);
+    br_update(e, 2);
+    static uint8_t mid[W * H * 4];
+    // (the middle picture's reference, taken after its copy began)
+    br_draw(e, v);
+    br_view_read_begin(e, v);
+    br_view_read(e, v, ref_b);
+    int n = 0, last_b = 0;
+    while (read_wait(e, v, mid)) { n++; last_b = !memcmp(mid, ref_b, sizeof mid); if (last_b) break; }
+    CHECK(n >= 1 && n <= 2 && last_b && !br_view_read_end(e, v, got), "in order, the newest last, then nothing (%d pictures)", n);
+    // a copy begun at another size is dropped, never written past rgba
+    br_view_read_begin(e, v);
+    br_view_set(e, v, &(br_viewdesc){.width = W / 2, .height = H / 2, .features = BR_SHADOWS | BR_SKY});
+    memset(got, 7, sizeof got);
+    CHECK(!read_wait(e, v, got) && got[0] == 7, "a copy begun before a resize is dropped");
+    br_view_set(e, v, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_SKY});
+    // the documented loop, as fast as it goes for half a second: a moving
+    // camera, a read begun after each drawn frame, read_end every time
+    // round. br_draw waits its turn while the GPU is two pictures behind,
+    // so nearly every drawn picture is shown and none is drawn in vain
+    double worst_begin = 0, worst_miss = 0, t_start = br_hostclock(0);
+    int shown = 0, drawn = 0, i = 0;
+    while (br_hostclock(0) - t_start < 0.5) {
+        br_view_set_camera(e, v, &(br_camera){.position = {7 * sinf(i * 0.05f), 2, 7 * cosf(i * 0.05f)}}, 0);
+        br_update(e, 10 + i++);
+        if (br_draw(e, v)) {
+            drawn++;
+            double t1 = br_hostclock(0);
+            br_view_read_begin(e, v);
+            double t2 = br_hostclock(0);
+            if (t2 - t1 > worst_begin) worst_begin = t2 - t1;
+        }
+        double t2 = br_hostclock(0);
+        int ok = br_view_read_end(e, v, got);
+        double t3 = br_hostclock(0);
+        if (!ok && t3 - t2 > worst_miss) worst_miss = t3 - t2;
+        shown += ok;
+    }
+    // the change held last is drawn once the GPU catches up, and arrives
+    int tail = 0;
+    for (int k = 0; k < 4; k++) {
+        if (br_draw(e, v)) br_view_read_begin(e, v);
+        tail += read_wait(e, v, got);
+    }
+    br_view_read(e, v, ref_a);
+    printf("  async read: %d drawn, %d shown in 0.5 s (+%d after), begin at worst %.3f ms, a miss at worst %.3f ms\n",
+           drawn, shown, tail, worst_begin * 1e3, worst_miss * 1e3);
+    CHECK(drawn > 0 && shown >= drawn - 2 && tail >= 1 && !memcmp(got, ref_a, sizeof got),
+          "drawn pictures shown, the last one last (%d drawn, %d + %d shown)", drawn, shown, tail);
+    // (begin and a miss can take a millisecond or two here: the driver
+    // holding back a loop this far ahead of the GPU, as at a buffer swap)
+    // no wait, deterministically: a heavy frame on an idle GPU, its copy
+    // begun and asked for at once, is not there yet, and asking is quick
+    static uint8_t big[1024 * 1024 * 4];
+    br_view hv = br_view_make(e, &(br_viewdesc){.width = 1024, .height = 1024, .msaa = 4, .features = BR_SHADOWS | BR_SKY | BR_AO});
+    br_view_set_camera(e, hv, &(br_camera){.position = {0, 2, 7.5f}}, 0);
+    br_draw(e, hv);
+    br_view_read(e, hv, big);   // the GPU idle
+    br_view_set_camera(e, hv, &(br_camera){.position = {1, 2, 7.5f}}, 0);
+    br_update(e, 200);
+    br_draw(e, hv);
+    br_view_read_begin(e, hv);
+    double q0 = br_hostclock(0);
+    int early = br_view_read_end(e, hv, big);
+    double q1 = br_hostclock(0);
+    printf("  async read: a 1024x1024 frame asked for at once: %s in %.3f ms\n", early ? "there" : "not there yet", (q1 - q0) * 1e3);
+    CHECK(!early && q1 - q0 < 0.001, "never waits for the GPU");
+    CHECK(read_wait(e, hv, big), "and then it comes");
+    br_view_drop(e, hv);
+    br_freechain(&a);
+}
+
 // Drawing into the host's framebuffer gives the picture the view's own
 // texture holds.
 static void test_to_framebuffer(void)
@@ -696,6 +801,7 @@ int main(int argc, char **argv)
     test_spot_shadow();
     test_env_image();
     test_to_framebuffer();
+    test_async_read();
     test_options();
     test_grading();
     test_reference();

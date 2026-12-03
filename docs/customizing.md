@@ -131,3 +131,28 @@ for (;;) {
 
 With `to_framebuffer`, brayer writes sRGB-encoded bytes into a plain
 (non-sRGB) framebuffer.
+
+Or keep the picture in the view's texture (`br_view_texture`, an sRGB
+RGBA8 GL name) and draw it yourself in a context sharing brayer's.
+
+## Showing the picture through the CPU
+
+A host whose screen is not a GL context (a software compositor, a remote
+view, a box in a UI toolkit) reads the picture back. `br_view_read` waits
+for the GPU every time; since 1.2, `br_view_read_begin` and
+`br_view_read_end` never wait:
+
+```c
+br_update(e, now);
+if (br_draw(e, v)) br_view_read_begin(e, v);
+if (br_view_read_end(e, v, rgba)) show(rgba);   // width*height*4, rows top first
+```
+
+Call `br_view_read_end` every time round, drawn or not. Pictures arrive
+about a frame late, in order, each once, and the last one always arrives.
+While two copies are in flight and unfinished, `br_draw` on that view
+holds its change (returns 0, and `br_wake` still says now), so drawing
+never runs more than two pictures ahead of the GPU. On an Intel UHD 620 a
+turning cube at 1920x1080 goes from 67 pictures a second with
+`br_view_read` to 110 (800x600: 189 to 375), with nothing drawn in vain.
+
