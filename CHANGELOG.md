@@ -3,6 +3,24 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.2.0
+
+Added (compatible with 1.1):
+
+- `br_view_read_begin` and `br_view_read_end`: reading the picture back
+  without waiting for the GPU. The copy goes into a buffer behind a fence;
+  `br_view_read_end` returns the newest finished picture, or 0 at once.
+  Pictures arrive about a frame late, in order, each once, and the last
+  one always arrives; a copy begun at another size is dropped. While two
+  copies are in flight and unfinished, `br_draw` on that view holds its
+  change (returns 0; `br_wake` still says now), so drawing stays at most
+  two pictures ahead of the GPU instead of queueing frames nobody sees.
+  For hosts that show the picture through the CPU (software compositing,
+  a remote view), which with `br_view_read` waited for the GPU every
+  frame: on an Intel UHD 620, a turning cube at 1920x1080 goes from 67 to
+  110 pictures a second (800x600: 189 to 375).
+- `bench readback [w h]`: that measurement.
+
 ## 1.1.0
 
 Added (compatible with 1.0):
