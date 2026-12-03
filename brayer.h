@@ -160,9 +160,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 2
+#define BRAYER_VERSION_MINOR 3
 #define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.2.0"
+#define BRAYER_VERSION "1.3.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -884,6 +884,13 @@ br_arena br_newarena(ptrdiff_t blocksize);
 br_glproc br_hostgl(void);
 // The GPU's name (GL_RENDERER), once br_hostgl succeeded.
 char const *br_hostgl_renderer(void);
+// Makes br_hostgl's context current on this thread again (since 1.3), for
+// a host that also keeps a GL context of its own on the thread (a
+// toolkit's window): call it before brayer's calls once the other has been
+// current. Returns 1 when brayer's context is current after (for e, when
+// given: its objects are there). Calls made while another context is
+// current are reported (BR_D_GL) and do nothing.
+int32_t br_hostgl_current(br_engine *);
 // Workers on pthreads: n threads (0: one per processor).
 br_workers const *br_hostthreads(int32_t n);
 // Monotonic seconds.
@@ -1682,6 +1689,7 @@ struct br__view {
 
 // Backend entry points (defined in the Backend section).
 static b32  br__gl_init(br_engine *);
+static b32  br__gl_here(br_engine *, char const *what);
 static void br__gl_free(br_engine *);
 static void br__gl_mesh(br_engine *, br__vtx const *, int32_t vfirst, int32_t nv,
                         uint32_t const *idx, int32_t ifirst, int32_t ni);
@@ -2033,7 +2041,7 @@ static br_mesh br__mesh_make(br_engine *e, br_meshdata const *md, br_v3 *kp, uin
     m->cpu_idx = ki;
     m->cpu_vcap = reserved ? vcap : onv;
     m->cpu_icap = reserved ? icap : ni;
-    if (e->gl) br__gl_mesh(e, vt, vfirst, onv, ix, ifirst, ni);
+    if (e->gl && br__gl_here(e, "br_mesh_make")) br__gl_mesh(e, vt, vfirst, onv, ix, ifirst, ni);
     br_reset(e->arena, mk);
     br_mesh h = {br__handle(&e->meshes, s)};
     return h;
@@ -2352,7 +2360,7 @@ br_tex br_tex_make(br_engine *e, br_texdata const *td)
     e->texv[s].cls = cls;
     e->texv[s].layer = layer;
     e->texv[s].srgb = td->srgb != 0;
-    if (e->gl) {
+    if (e->gl && br__gl_here(e, "br_tex_make")) {
         int32_t n = br__tex_sizes[cls];
         br_mark mk = br_save(e->arena);
         uint8_t *px = (uint8_t *)br_alloc(e->arena, (iz)n * n * 4, 16);
@@ -2512,7 +2520,7 @@ void br_shader_drop(br_engine *e, br_shader sh)
     br__heap_free(&e->heap, (void *)e->shaderv[s].surface.data, e->shaderv[s].surface.len + 1);
     br__heap_free(&e->heap, (void *)e->shaderv[s].vertex.data, e->shaderv[s].vertex.len + 1);
     memset(&e->shaderv[s], 0, sizeof e->shaderv[s]);
-    if (e->gl) br__gl_forget_shader(e, s);
+    if (e->gl && br__gl_here(e, "br_shader_drop")) br__gl_forget_shader(e, s);
     br__pool_give(&e->shaders, s);
     e->drawable_dirty = 1;
     e->version++;
@@ -3516,7 +3524,7 @@ void br_env_set(br_engine *e, br_envdesc const *din)
     e->version++;
     // with a GPU, the picture is uploaded and the cubes baked now: the
     // caller may free its pixels when this returns
-    if (e->gl) br__gl_bake_now(e);
+    if (e->gl && br__gl_here(e, "br_env_set")) br__gl_bake_now(e);
     e->env.pixels = 0;
 }
 
@@ -3662,21 +3670,21 @@ uint32_t br_view_texture(br_engine *e, br_view vh)
 int32_t br_view_read(br_engine *e, br_view vh, uint8_t *rgba)
 {
     br__view *v = br__viewp(e, vh);
-    if (!v || !rgba || !e->gl) return 0;
+    if (!v || !rgba || !e->gl || !br__gl_here(e, "br_view_read")) return 0;
     return br__gl_read(e, v, rgba);
 }
 
 int32_t br_view_read_begin(br_engine *e, br_view vh)
 {
     br__view *v = br__viewp(e, vh);
-    if (!v || !e->gl) return 0;
+    if (!v || !e->gl || !br__gl_here(e, "br_view_read_begin")) return 0;
     return br__gl_read_begin(e, v);
 }
 
 int32_t br_view_read_end(br_engine *e, br_view vh, uint8_t *rgba)
 {
     br__view *v = br__viewp(e, vh);
-    if (!v || !rgba || !e->gl) return 0;
+    if (!v || !rgba || !e->gl || !br__gl_here(e, "br_view_read_end")) return 0;
     return br__gl_read_end(e, v, rgba);
 }
 
@@ -5315,7 +5323,9 @@ static char const *const br__glsl_sky_frag[] = {
     X(unsigned, ClientWaitSync, (void *, unsigned, uint64_t)) \
     X(void, DeleteSync, (void *)) \
     X(void *, MapNamedBufferRange, (unsigned, ptrdiff_t, ptrdiff_t, unsigned)) \
-    X(unsigned char, UnmapNamedBuffer, (unsigned))
+    X(unsigned char, UnmapNamedBuffer, (unsigned)) \
+    X(unsigned char, IsBuffer, (unsigned)) \
+    X(void, GetNamedBufferParameteriv, (unsigned, unsigned, int *))
 
 enum {
     BR__GL_DEPTH_TEST = 0x0B71, BR__GL_CULL_FACE = 0x0B44, BR__GL_BLEND = 0x0BE2, BR__GL_BACK = 0x0405,
@@ -5344,7 +5354,7 @@ enum {
     BR__GL_RENDERER = 0x1F01, BR__GL_PACK_ALIGNMENT = 0x0D05, BR__GL_UNPACK_ALIGNMENT = 0x0CF5,
     BR__GL_PIXEL_PACK_BUFFER = 0x88EB, BR__GL_READ_FRAMEBUFFER = 0x8CA8, BR__GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
     BR__GL_ALREADY_SIGNALED = 0x911A, BR__GL_CONDITION_SATISFIED = 0x911C, BR__GL_MAP_READ_BIT = 0x0001,
-    BR__GL_CLIENT_STORAGE_BIT = 0x0200,
+    BR__GL_CLIENT_STORAGE_BIT = 0x0200, BR__GL_BUFFER_SIZE = 0x8764,
     BR__GL_TEXTURE_MAX_LEVEL = 0x813D, BR__GL_MAX_SAMPLES = 0x8D57, BR__GL_SCISSOR_TEST = 0x0C11,
 };
 
@@ -5385,6 +5395,8 @@ struct br__gl {
     br_arena scratch;                 // one fixed block, reset every frame
     int64_t  bytes;
     b32      dfg_done;
+    unsigned sentinel;                // a buffer of a size no one else uses: is brayer's context current?
+    b32      foreign;                 // another context was current at the last check (reported once)
 };
 
 typedef struct br__vgl {
@@ -5440,6 +5452,31 @@ static void br__glcheck(br_engine *e, char const *where)
     }
 }
 
+// Whether the current GL context is brayer's (or shares its objects): the
+// sentinel buffer is there, at its size. Two state queries, no GPU wait.
+// Another context current on this thread (a toolkit's own) is reported
+// once, naming the call, which then does no GL work at all.
+#define BR__SENTINEL 7919
+static b32 br__gl_here(br_engine *e, char const *what)
+{
+    br__gl *g = e->gl;
+    br__glf *f = &g->f;
+    int sz = 0;
+    if (f->IsBuffer(g->sentinel)) f->GetNamedBufferParameteriv(g->sentinel, BR__GL_BUFFER_SIZE, &sz);
+    if (sz == BR__SENTINEL) { g->foreign = 0; return 1; }
+    if (!g->foreign) {
+        static char const tail[] = ": the current GL context is not brayer's (another made current on this thread?); "
+                                   "nothing done: make brayer's current again (br_hostgl_current, hosted)";
+        char msg[64 + sizeof tail];
+        size_t n = strlen(what) < 63 ? strlen(what) : 63;
+        memcpy(msg, what, n);
+        memcpy(msg + n, tail, sizeof tail);
+        br__diag(e, BR_D_GL, msg);
+    }
+    g->foreign = 1;
+    return 0;
+}
+
 static b32 br__gl_init(br_engine *e)
 {
     br__gl *g = BR__NEW(e->arena, br__gl, 1);
@@ -5454,6 +5491,8 @@ static b32 br__gl_init(br_engine *e)
     f->GetIntegerv(BR__GL_MINOR_VERSION, &min);
     if (maj * 10 + min < 45) return 0;
     e->gl = g;
+    f->CreateBuffers(1, &g->sentinel);
+    f->NamedBufferStorage(g->sentinel, BR__SENTINEL, 0, 0);
     // the scratch block: lists for every pass of a frame
     iz sb = (iz)e->d.max_nodes * 400 + (4 << 20);
     char *mem = (char *)br_alloc(e->arena, sb, 64);
@@ -5548,7 +5587,9 @@ static void br__gl_free(br_engine *e)
 {
     br__gl *g = e->gl;
     if (!g) return;
+    if (!br__gl_here(e, "br_free")) { e->gl = 0; return; }   // never delete another context's objects
     br__glf *f = &g->f;
+    f->DeleteBuffers(1, &g->sentinel);
     unsigned bufs[] = {g->vbo, g->ibo, g->inst, g->mats, g->ubo, g->stream_slots, g->stream_cmds, g->lights_buf, g->clusters_buf, g->lidx_buf, g->smats_buf};
     f->DeleteBuffers((int)BR__COUNT(bufs), bufs);
     f->DeleteVertexArrays(1, &g->vao);
@@ -7569,6 +7610,13 @@ int32_t br_draw(br_engine *e, br_view vh)
         v->refine = v->d.refine_frames > 0 ? v->d.refine_frames : 16;
         return changed;
     }
+    // whose context is current is checked only when there is something to
+    // draw: a frame where nothing changed stays free
+    int32_t rf = v->d.refine_frames > 0 ? v->d.refine_frames : 16;
+    b32 idle = v->g && v->g->built && v->ever && v->drawn_version == e->version && !v->glide && !v->path &&
+               !memcmp(&v->drawn_cam, &v->cam, sizeof v->cam) && !e->any_dirty && !e->topo_dirty && !e->drawable_dirty &&
+               !e->mats_dirty && !e->env_dirty && !((v->g->feat & BR_REFINE) && v->refine < rf);
+    if (!idle && !br__gl_here(e, "br_draw")) return 0;
     if (br__gl_read_busy(e, v)) return 0;   // the GPU is behind: the picture waits, its change kept
     return br__gl_draw(e, v);
 }
@@ -8369,6 +8417,8 @@ static br_glfn br__dlfn(void *lib, char const *name)
 }
 static void *br__egl_lib;
 static br__eglproc br__egl_getproc;
+static void *br__egl_dpy, *br__egl_ctx;
+static unsigned (*br__egl_cur)(void *, void *, void *, void *);
 static char const *br__renderer;
 
 static br_glfn br__hostglproc(void *ctx, char const *name)
@@ -8403,6 +8453,9 @@ br_glproc br_hostgl(void)
     int32_t attr[] = {0x3098, 4, 0x30FB, 5, 0x30FD, 1, 0x3038};   // 4.5 core
     void *c = mk(d, 0, 0, attr);
     if (!c || !cur(d, 0, 0, c)) return 0;
+    br__egl_dpy = d;
+    br__egl_ctx = c;
+    br__egl_cur = cur;
     typedef unsigned char const *(*gs_t)(unsigned);
     gs_t gs = (gs_t)br__egl_getproc("glGetString");
     br__renderer = gs ? (char const *)gs(0x1F01) : "?";
@@ -8410,6 +8463,12 @@ br_glproc br_hostgl(void)
 }
 
 char const *br_hostgl_renderer(void) { return br__renderer ? br__renderer : ""; }
+
+int32_t br_hostgl_current(br_engine *e)
+{
+    if (!br__egl_cur || !br__egl_ctx || !br__egl_cur(br__egl_dpy, 0, 0, br__egl_ctx)) return 0;
+    return e && e->gl ? br__gl_here(e, "br_hostgl_current") : 1;
+}
 
 // ---- Workers on pthreads ---------------------------------------------------
 

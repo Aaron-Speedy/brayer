@@ -3,6 +3,19 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.3.0
+
+Added (compatible with 1.2):
+
+- `br_hostgl_current`: makes the hosted layer's context current again,
+  for hosts that keep a GL context of their own on the same thread.
+- Brayer notices when the current GL context is not its own (one that
+  does not share its objects): `br_draw`, the reads, uploads, the
+  environment bake and `br_free` report it once (`BR_D_GL`, naming the
+  call) and do no GL work, instead of drawing into, or failing with GL
+  errors in, the other context. A frame where nothing changed is not
+  checked: idle frames cost what they did.
+
 ## 1.2.0
 
 Added (compatible with 1.1):
