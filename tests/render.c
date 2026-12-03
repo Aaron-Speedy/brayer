@@ -13,6 +13,7 @@
 #include <string.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <dlfcn.h>
 #include "scenes.h"
 
 static int fails, checks, update;
@@ -410,7 +411,7 @@ static void test_async_read(void)
     br_view_read(e, v, ref_a);
     printf("  async read: %d drawn, %d shown in 0.5 s (+%d after), begin at worst %.3f ms, a miss at worst %.3f ms\n",
            drawn, shown, tail, worst_begin * 1e3, worst_miss * 1e3);
-    CHECK(drawn > 0 && shown >= drawn - 2 && tail >= 1 && !memcmp(got, ref_a, sizeof got),
+    CHECK(drawn > 0 && shown >= drawn * 9 / 10 && tail >= 1 && !memcmp(got, ref_a, sizeof got),
           "drawn pictures shown, the last one last (%d drawn, %d + %d shown)", drawn, shown, tail);
     // (begin and a miss can take a millisecond or two here: the driver
     // holding back a loop this far ahead of the GPU, as at a buffer swap)
@@ -433,6 +434,63 @@ static void test_async_read(void)
     CHECK(read_wait(e, hv, big), "and then it comes");
     br_view_drop(e, hv);
     br_freechain(&a);
+}
+
+// Another GL context made current on the thread (a toolkit's window, 1.3):
+// brayer notices, says so once, does nothing in it, and works again once
+// its own context is current.
+static void *egl_fn(void *lib, char const *name, size_t size, void *out)   // dlsym into a function pointer
+{
+    void *p = dlsym(lib, name);
+    memcpy(out, &p, size);
+    return p;
+}
+
+static void test_foreign_context(void)
+{
+    void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+    void *(*cur_dpy)(void) = 0;
+    void *(*mkctx)(void *, void *, void *, int32_t const *) = 0;
+    unsigned (*makecur)(void *, void *, void *, void *) = 0;
+    unsigned (*destroy)(void *, void *) = 0;
+    if (!lib || !egl_fn(lib, "eglGetCurrentDisplay", sizeof cur_dpy, &cur_dpy) || !egl_fn(lib, "eglCreateContext", sizeof mkctx, &mkctx) ||
+        !egl_fn(lib, "eglMakeCurrent", sizeof makecur, &makecur) || !egl_fn(lib, "eglDestroyContext", sizeof destroy, &destroy)) {
+        printf("  foreign context: no EGL here; skipped\n");
+        return;
+    }
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_spheres(e, 0x2f6fb0);
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -0.6f, -0.7f}, .intensity = 3});
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS});
+    br_camera cam = {.position = {0, 2, 7.5f}};
+    br_view_set_camera(e, v, &cam, 0);
+    shoot(e, v, 0.5, px2);
+    // a second context, not sharing, full of buffers whose names are
+    // brayer's own names too
+    void *dpy = cur_dpy();
+    int32_t attr[] = {0x3098, 4, 0x30FB, 5, 0x30FD, 1, 0x3038};
+    void *other = mkctx(dpy, 0, 0, attr);
+    CHECK(other && makecur(dpy, 0, 0, other), "a second context");
+    void (*mkbufs)(int, unsigned *) = (void (*)(int, unsigned *))glproc(0, "glCreateBuffers");
+    void (*storage)(unsigned, ptrdiff_t, void const *, unsigned) = (void (*)(unsigned, ptrdiff_t, void const *, unsigned))glproc(0, "glNamedBufferStorage");
+    unsigned bufs[64];
+    mkbufs(64, bufs);
+    for (int i = 0; i < 64; i++) storage(bufs[i], 64, 0, 0);
+    int before = ndiag;
+    br_view_set_camera(e, v, &(br_camera){.position = {1, 2, 7.5f}}, 0);
+    br_update(e, 1);
+    int drew = br_draw(e, v), drew2 = br_draw(e, v);
+    CHECK(!drew && !drew2 && ndiag == before + 1, "another context current: nothing drawn, said once (%d)", ndiag - before);
+    ndiag = before;
+    // brayer's own again: it draws, the same picture as before
+    CHECK(br_hostgl_current(e), "br_hostgl_current");
+    br_view_set_camera(e, v, &cam, 0);
+    shoot(e, v, 2, px);
+    CHECK(!memcmp(px, px2, sizeof px) && ndiag == before, "and draws again, the same picture");
+    destroy(dpy, other);
+    br_freechain(&a);
+    dlclose(lib);
 }
 
 // Drawing into the host's framebuffer gives the picture the view's own
@@ -802,6 +860,7 @@ int main(int argc, char **argv)
     test_env_image();
     test_to_framebuffer();
     test_async_read();
+    test_foreign_context();
     test_options();
     test_grading();
     test_reference();

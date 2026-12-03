@@ -1,8 +1,17 @@
 # Status
 
-Version 1.2.0 on master (`v1.0.0` and `v1.1.0` are tagged). Every number
+Version 1.3.0 on master (`v1.0.0` to `v1.2.0` are tagged). Every number
 here is measured; the commands that repeat them are in
 `docs/performance.md`.
+
+## 1.3.0
+
+- [x] `br_hostgl_current`; the current context checked (a sentinel
+      buffer of a size no one else uses: two state queries, only when a
+      frame will be drawn). Tested with a second, non-sharing context
+      full of buffers with brayer's names: nothing drawn, one diagnostic,
+      the same picture once brayer's context is current again. Idle
+      frames: 1.22 us against 1.20 us in 1.2.0 (vigor, UHD 620).
 
 ## 1.2.0
 

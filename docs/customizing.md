@@ -135,6 +135,17 @@ With `to_framebuffer`, brayer writes sRGB-encoded bytes into a plain
 Or keep the picture in the view's texture (`br_view_texture`, an sRGB
 RGBA8 GL name) and draw it yourself in a context sharing brayer's.
 
+Brayer draws in whichever GL context is current on the calling thread.
+If the host keeps another context on that thread (a toolkit's window may
+make its own current when it presents), make brayer's current again
+before brayer's calls: with the hosted layer, `br_hostgl_current(e)`;
+with your own loader, your toolkit's make-current call. Brayer checks
+before it does any GL work: a call made while another context is current
+(one not sharing brayer's objects) is reported once as `BR_D_GL`, naming
+the call, and does nothing. It never draws into, or deletes objects of,
+the other context. A frame where nothing changed is not checked and
+stays free.
+
 ## Showing the picture through the CPU
 
 A host whose screen is not a GL context (a software compositor, a remote
