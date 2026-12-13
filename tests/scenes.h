@@ -258,17 +258,69 @@ static inline void scene_spheres(br_engine *e, uint32_t rgb)
             br_node_make(e, &(br_nodedesc){.mesh = s, .mat = sc_mat(e, rgb, (float)m, r ? (float)r / 6.0f : 0.01f), .position = {(float)r - 3, 0.5f - (float)m, 0}});
 }
 
-// examples/hello_cube.c's scene: an orange cube turning on a sky-lit
-// ground, a sun casting its shadow.
+// examples/hello_cube.c's scene: an orange cube turning on a grey
+// ground under the default sky, the sun casting its shadow.
 static inline br_node scene_hello(br_engine *e)
 {
-    br_node cube = br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}),
-                                                   .mat = br_mat_make(e, &(br_matdesc){.color = br_rgb(0xe8853a), .roughness = 0.4f}),
-                                                   .position = {0, 0.5f, 0}});
-    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -1, -0.3f}, .color = {1, 1, 1}, .intensity = 3, .shadows = 1});
-    br_env_set(e, &(br_envdesc){.kind = BR_ENV_SKY});
-    br_move(e, cube, BR_ROT, &(br_motion){.kind = BR_RATE, .rate = {0, 0.314f, 0}});
+    br_node cube = br_add(e, br_box(e, (br_v3){1, 1, 1}), br_paint(e, 0xe8853a, 0.4f, 0), (br_v3){0, 0.5f, 0});
+    br_add(e, br_plane(e, 8, 8), br_paint(e, 0x9aa0a6, 0.8f, 0), (br_v3){0, 0, 0});
+    br_spin(e, cube, (br_v3){0, 0.314f, 0});
+    br_sun(e, (br_v3){-0.4f, -1, -0.3f});
     return cube;
+}
+
+// examples/shaders.c's scene: material code (toon shading with the sun's
+// shadow, a pulsing alarm glow, stripes flowing along pipes).
+static inline void scene_shaders(br_engine *e)
+{
+    static char const toon[] =
+        "void br_surface(inout br_surf s)\n"
+        "{\n"
+        "    float l = max(dot(s.normal, br_sun_dir()), 0.0) * br_sun_shadow(s.world, s.normal);\n"
+        "    float tone = l > 0.45 ? 1.0 : l > 0.05 ? 0.72 : 0.48;\n"
+        "    float edge = 1.0 - smoothstep(0.2, 0.3, dot(s.normal, s.view));\n"
+        "    s.color.rgb = mix(s.color.rgb * tone, vec3(0.03), edge);\n"
+        "    s.unlit = true;\n"
+        "}\n";
+    static char const alarm[] =
+        "void br_surface(inout br_surf s)\n"
+        "{\n"
+        "    float k = 0.5 - 0.5 * cos(6.2831853 * br_params[0].w * br_time());\n"
+        "    s.emissive += br_params[0].rgb * k * k;\n"
+        "}\n";
+    static char const flow[] =
+        "void br_surface(inout br_surf s)\n"
+        "{\n"
+        "    float f = s.uv.y * br_params[0].x + br_time() * br_params[0].y;\n"
+        "    float w = fwidth(f) + 1e-4;\n"
+        "    float x = fract(f);\n"
+        "    float on = smoothstep(0.0, w, x) - smoothstep(0.35, 0.35 + w, x);\n"
+        "    s.color.rgb = mix(s.color.rgb, br_params[1].rgb, on);\n"
+        "    s.emissive += br_params[1].rgb * br_params[1].w * on;\n"
+        "}\n";
+    br_shader sh_toon = br_shader_make(e, BR_S(toon), BR_S("")), sh_alarm = br_shader_make(e, BR_S(alarm), BR_S(""));
+    br_shader sh_flow = br_shader_make(e, BR_S(flow), BR_S(""));
+    br_add(e, br_plane(e, 14, 10), br_paint(e, 0x9a9c9e, 0.85f, 0), (br_v3){0, 0, 0});
+    br_mat red = br_mat_make(e, &(br_matdesc){.color = br_rgb(0xe0533d), .shader = sh_toon});
+    br_mat teal = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x2fa39a), .shader = sh_toon});
+    br_add(e, br_sphere(e, 0.55f, 0), red, (br_v3){-3.4f, 0.55f, 0.6f});
+    br_spin(e, br_add(e, br_torus(e, 0.45f, 0.15f, 0), teal, (br_v3){-2.2f, 0.75f, -0.3f}), (br_v3){0.6f, 0.9f, 0});
+    br_add(e, br_cone(e, 0.4f, 1.0f, 0), teal, (br_v3){-3.3f, 0, -0.9f});
+    br_mat steel = br_paint(e, 0xc2c6ca, 0.4f, 1);
+    br_mat tripped = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x6a2a24), .roughness = 0.5f, .shader = sh_alarm,
+                                                  .params = {{1.6f, 0.1f, 0.05f, 2}}});
+    br_node_make(e, &(br_nodedesc){.mesh = br_cylinder(e, 0.38f, 0.9f, 0), .mat = tripped, .position = {-0.45f, 0.68f, 0.4f},
+                                    .rotation = br_axis_angle((br_v3){0, 0, 1}, 1.5707963f)});
+    br_add(e, br_box(e, (br_v3){1.1f, 0.3f, 0.7f}), steel, (br_v3){-0.9f, 0.15f, 0.4f});
+    br_mat water = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x8f979e), .roughness = 0.35f, .metallic = 1, .shader = sh_flow,
+                                                .params = {{9, 1.5f}, {0.10f, 0.45f, 1.0f, 0.6f}}});
+    br_mat steam = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x8f979e), .roughness = 0.35f, .metallic = 1, .shader = sh_flow,
+                                                .params = {{9, -1.0f}, {1.0f, 0.75f, 0.2f, 0.4f}}});
+    br_quat across = br_axis_angle((br_v3){0, 0, 1}, -1.5707963f);
+    br_node_make(e, &(br_nodedesc){.mesh = br_cylinder(e, 0.12f, 2.4f, 0), .mat = water, .position = {0.6f, 0.4f, -0.6f}, .rotation = across});
+    br_node_make(e, &(br_nodedesc){.mesh = br_cylinder(e, 0.12f, 2.4f, 0), .mat = steam, .position = {0.6f, 0.9f, -1.0f}, .rotation = across});
+    br_add(e, br_cylinder(e, 0.6f, 1.5f, 0), br_paint(e, 0xe4e1da, 0.35f, 0), (br_v3){3.55f, 0, -0.8f});
+    br_sun(e, (br_v3){-0.5f, -1, -0.6f});
 }
 
 // A studio for what the other scenes leave out: a picture environment (made

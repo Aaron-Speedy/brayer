@@ -105,10 +105,23 @@ static void test_hello(void)
     br_arena a = br_newarena(1 << 24);
     br_engine *e = mk(&a);
     scene_hello(e);
-    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_SKY | BR_GRID});
-    br_view_set_camera(e, v, &(br_camera){.position = {2.5f, 2, 3}, .target = {0, 0.5f, 0}, .fov = 0.9f}, 0);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_RICH});
+    br_view_set_camera(e, v, &(br_camera){.position = {2.5f, 2, 3}, .target = {0, 0.5f, 0}}, 0);
     shoot(e, v, 2.0, px);
     golden("hello", px, 1.5, 0.005);
+    br_freechain(&a);
+}
+
+// examples/shaders.c's picture: material code (web/demo.c draws it too)
+static void test_shaders(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_shaders(e);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM});
+    br_view_set_camera(e, v, &(br_camera){.position = {0.1f, 2.4f, 5.0f}, .target = {0, 0.45f, -0.2f}}, 0);
+    shoot(e, v, 0.3, px);
+    golden("shaders", px, 1.5, 0.01);
     br_freechain(&a);
 }
 
@@ -942,6 +955,7 @@ int main(int argc, char **argv)
     test_png();
     test_hello();
     test_studio();
+    test_shaders();
     test_spheres();
     test_features();
     test_display_colors();

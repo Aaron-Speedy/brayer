@@ -26,7 +26,7 @@
 #include "../brayer.h"
 #include "../tests/scenes.h"
 
-enum { S_HELLO, S_SPHERES, S_FEATURES, S_REFINED, S_LINE, S_CAD, S_GAME, S_STUDIO, S_N };
+enum { S_HELLO, S_SPHERES, S_FEATURES, S_REFINED, S_LINE, S_CAD, S_GAME, S_STUDIO, S_SHADERS, S_N };
 
 #ifdef __wasm__
 // memory: the engine's arena grows by memory.grow (never freed: one
@@ -117,8 +117,7 @@ EXPORT(demo_start) int32_t demo_start(int32_t which, int32_t w, int32_t h, int32
     switch (which) {
     case S_HELLO:   // examples/hello_cube.c
         scene_hello(e);
-        view((br_viewdesc){.features = BR_SHADOWS | BR_SKY | BR_GRID},
-             (br_camera){.position = {2.5f, 2, 3}, .target = {0, 0.5f, 0}, .fov = 0.9f});
+        view((br_viewdesc){.features = BR_RICH}, (br_camera){.position = {2.5f, 2, 3}, .target = {0, 0.5f, 0}});
         break;
     case S_SPHERES:
         scene_spheres(e, 0xc8402a);
@@ -172,6 +171,11 @@ EXPORT(demo_start) int32_t demo_start(int32_t which, int32_t w, int32_t h, int32
         view((br_viewdesc){.msaa = 4, .features = BR_SHADOWS | BR_AO | BR_SKY | BR_PREPASS | BR_HDR | BR_BLOOM},
              (br_camera){.position = {1.5f, 2.6f, 5.5f}, .target = {0, 0.4f, 0}, .fov = 0.8f});
         break;
+    case S_SHADERS:   // examples/shaders.c
+        scene_shaders(e);
+        view((br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM},
+             (br_camera){.position = {0.1f, 2.4f, 5.0f}, .target = {0, 0.45f, -0.2f}});
+        break;
     default:
         return 0;
     }
@@ -187,7 +191,7 @@ EXPORT(demo_frame) int32_t demo_frame(double t)
 EXPORT(demo_wake) double demo_wake(void) { return br_wake(e); }
 
 // The test picture: at the moment tests/render.c takes it.
-static double const shot_at[S_N] = {2.0, 0, 0.5, 1, 1.7, 0, 2.0, 0};
+static double const shot_at[S_N] = {2.0, 0, 0.5, 1, 1.7, 0, 2.0, 0, 0.3};
 EXPORT(demo_shot) uint8_t *demo_shot(void)
 {
     if (scene == S_REFINED)
@@ -214,7 +218,7 @@ EXPORT(demo_bench) int32_t demo_bench(int32_t n)
 // native: each scene's picture (.work/web/native-NAME.png) and frame time
 int main(int argc, char **argv)
 {
-    static char const *const name[S_N] = {"hello", "spheres", "features", "refined", "line", "cad", "game", "studio"};
+    static char const *const name[S_N] = {"hello", "spheres", "features", "refined", "line", "cad", "game", "studio", "shaders"};
     int frames = argc > 1 ? atoi(argv[1]) : 30;
     if (!glproc()) { fprintf(stderr, "no OpenGL 4.5\n"); return 1; }
     printf("%s\n", br_hostgl_renderer());

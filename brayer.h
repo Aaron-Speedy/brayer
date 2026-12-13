@@ -1025,7 +1025,7 @@ void    br_end(br_engine *);
 #endif
 
 #ifdef BRAYER_WEB
-// WebGL 2 in a browser (since 1.4): the implementation compiled to wasm32
+// WebGL 2 in a browser (since 1.5): the implementation compiled to wasm32
 // with BRAYER_WEB, which selects the GLES3 profile (GLSL ES 3.00 shaders,
 // data textures for storage buffers, a draw call a command). Its GL
 // functions are wasm imports (module "env") named br_gl_<Name>, given by
@@ -4393,7 +4393,9 @@ static char const *const br__glsl_ao_frag[] = {
     "{\n"
     "    vec2 uv = v_uv;\n"
     "    float z0 = br_depth_at(uv);\n"
-    "    if (z0 <= 0.0) { o_color = vec4(1.0, 1e6, 0.0, 1.0); return; }\n"
+    "    // nothing there: far (65504 is the largest half float; 1e6 would be\n"
+    "    // infinity on some GPUs, and the blur would make NaN of it)\n"
+    "    if (z0 <= 0.0) { o_color = vec4(1.0, 6e4, 0.0, 1.0); return; }\n"
     "    vec3 P = br_vpos(uv);\n"
     "    vec3 pr = br_vpos(uv + vec2(u_src_px.x, 0.0)) - P, pl = P - br_vpos(uv - vec2(u_src_px.x, 0.0));\n"
     "    vec3 pu = br_vpos(uv + vec2(0.0, u_src_px.y)) - P, pd = P - br_vpos(uv - vec2(0.0, u_src_px.y));\n"
@@ -4409,9 +4411,9 @@ static char const *const br__glsl_ao_frag[] = {
     "    const int NS = 8;\n"
     "    for (int i = 0; i < NS; i++) {\n"
     "        float f = (float(i) + 0.5) / float(NS);\n"
-    "        float a = float(i) * 2.39996323;\n"
+    "        float a = float(i) * 2.39996323;\n",
     "        float up = sqrt(f), side = sqrt(1.0 - f);\n"
-    "        vec3 dir = T2 * (cos(a) * side) + B2 * (sin(a) * side) + N * up;\n",
+    "        vec3 dir = T2 * (cos(a) * side) + B2 * (sin(a) * side) + N * up;\n"
     "        vec3 S = P + dir * radius * mix(0.15, 1.0, f * f);\n"
     "        vec4 c = u_proj * vec4(S, 1.0);\n"
     "        vec2 su = c.xy / c.w * 0.5 + 0.5;\n"

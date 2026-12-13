@@ -4,7 +4,7 @@
 // brayer says a frame is needed), or, with ?test, draws every scene's test
 // picture, measures frame times and sends both to web/test.mjs.
 'use strict';
-const SCENES = ['hello', 'spheres', 'features', 'refined', 'line', 'cad', 'game', 'studio'];
+const SCENES = ['hello', 'spheres', 'features', 'refined', 'line', 'cad', 'game', 'studio', 'shaders'];
 const MATH = [Math.sin, Math.cos, Math.tan, Math.asin, Math.acos, Math.atan, Math.atan2, Math.exp, Math.log, Math.log2,
   Math.log10, Math.pow, Math.cbrt, Math.hypot, Math.sinh, Math.cosh, Math.tanh, Math.expm1, Math.log1p, (a, b) => a % b, Math.sqrt];
 const logs = [];

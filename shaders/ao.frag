@@ -45,7 +45,9 @@ void main()
 {
     vec2 uv = v_uv;
     float z0 = br_depth_at(uv);
-    if (z0 <= 0.0) { o_color = vec4(1.0, 1e6, 0.0, 1.0); return; }
+    // nothing there: far (65504 is the largest half float; 1e6 would be
+    // infinity on some GPUs, and the blur would make NaN of it)
+    if (z0 <= 0.0) { o_color = vec4(1.0, 6e4, 0.0, 1.0); return; }
     vec3 P = br_vpos(uv);
     vec3 pr = br_vpos(uv + vec2(u_src_px.x, 0.0)) - P, pl = P - br_vpos(uv - vec2(u_src_px.x, 0.0));
     vec3 pu = br_vpos(uv + vec2(0.0, u_src_px.y)) - P, pd = P - br_vpos(uv - vec2(0.0, u_src_px.y));

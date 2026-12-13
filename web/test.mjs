@@ -143,7 +143,7 @@ for (const b of browsers) {
     const d = px && px.length === W * H * 4 ? compare(b, s.name, px) : (ok(false, `${b} ${s.name}: no picture`), { mean: NaN, share: NaN });
     console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms == null ? "" : s.ms.toFixed(2) + " ms a frame, "}first picture ${s.first.toFixed(0)} ms`);
   }
-  const want = process.env.SCENES ? process.env.SCENES.split(',').length : 8;
+  const want = process.env.SCENES ? process.env.SCENES.split(',').length : 9;
   ok(report.scenes.length === want, `${b}: ${report.scenes.length} of ${want} scenes`);
   ok(report.canvas_worst <= 1, `${b}: the canvas differs from the view's picture by ${report.canvas_worst}`);
   console.log(`  canvas (to_framebuffer) against the view: worst ${report.canvas_worst} of 255`);
