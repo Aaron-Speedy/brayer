@@ -36,6 +36,12 @@ for cc in gcc clang; do
     $cc $STD $WARN -DBRAYER_IMPLEMENTATION -x c -c -o .work/core_$cc.o brayer.h
     $cc $STD $WARN -DBRAYER_IMPLEMENTATION -DBRAYER_HOSTED -x c -c -o .work/hosted_$cc.o brayer.h
     $cc $STD $USE -O2 -o .work/bench_$cc bench/bench.c $LIBS
+    if pkg-config --exists sdl3; then   # the window of br_start, and the examples that use it
+        $cc $STD $WARN $(pkg-config --cflags sdl3) -DBRAYER_IMPLEMENTATION -DBRAYER_SDL -x c -c -o .work/sdl_$cc.o brayer.h
+        for x in hello_cube shaders; do
+            $cc -std=c99 $USE -O1 -o .work/${x}_$cc examples/$x.c $(pkg-config --cflags --libs sdl3) $LIBS
+        done
+    fi
     echo "   $cc: clean"
 done
 printf '#include "../brayer.h"\nint main() { br_str s = BR_S("x"); br_desc d = {}; (void)d; return (int)s.len - 1; }\n' > .work/hdr.cpp

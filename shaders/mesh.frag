@@ -33,6 +33,16 @@ struct br_surf {
 };
 vec4 br_params[2];
 uint br_slot;
+
+// For material code (see br_shader_make), the light as brayer's lighting
+// sees it: the direction toward the sun (unit; zero without one), the
+// sun's light (color times intensity; zero without one), how much of it
+// reaches a point (1 lit .. 0 in shadow; 1 in passes without lighting),
+// and the environment's diffuse light for a normal.
+vec3 br_sun_dir() { return u_sun_dir.w > 0.0 ? u_sun_dir.xyz : vec3(0.0); }
+vec3 br_sun_light() { return u_sun_dir.w > 0.0 ? u_sun_color.rgb : vec3(0.0); }
+float br_sun_shadow(vec3 world, vec3 normal);
+vec3 br_ambient(vec3 normal) { return br_sh(normal); }
 //@SURFACE
 
 // A texture from the arrays; gradients are taken by the caller, outside
@@ -231,6 +241,12 @@ vec3 br_shade(br_surf s, float ao_screen)
     return c;
 }
 
+float br_sun_shadow(vec3 world, vec3 normal)
+{
+    float NoL = dot(normal, u_sun_dir.xyz);
+    return u_sun_dir.w > 0.0 && NoL > 0.0 ? br_shadow(world, normal, NoL) : 0.0;
+}
+
 vec3 br_apply_fog(vec3 c, vec3 world)
 {
     if (u_fog.w == 0.0) return c;
@@ -243,6 +259,8 @@ vec3 br_apply_fog(vec3 c, vec3 world)
     if (u_sun_dir.w > 0.0) fc += u_sun_color.rgb * 0.08 * pow(max(dot(d / dist, u_sun_dir.xyz), 0.0), 8.0);
     return mix(c, fc, clamp(f, 0.0, 1.0));
 }
+#else
+float br_sun_shadow(vec3 world, vec3 normal) { return 1.0; }
 #endif
 
 void main()

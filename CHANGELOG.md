@@ -3,6 +3,55 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.4.0 (2026-12-13)
+
+Added (compatible with 1.3; nothing removed or changed in meaning):
+
+- The short way, one call each, every one a few lines of the full
+  interface and returning its handles: `br_paint` (a material from a
+  0xRRGGBB color, roughness, metallic), `br_add` (a node drawing a mesh
+  with a material), `br_spin`, `br_bob`, `br_glide` (motion that reads as
+  intent), `br_sun` (a warm white sun of intensity 3 with shadows),
+  `br_main_view` and `br_look`.
+- In the hosted layer, a whole program: `br_start` (GL context, engine
+  and a `BR_RICH` view; a window through SDL3 when `BRAYER_SDL` is
+  defined, headless without a title), `br_frame` (one frame in the
+  window: waits for input or `br_wake`, mouse orbit and zoom, 0 once
+  closed), `br_snap` (the picture at a time, refined, to a PNG),
+  `br_end`. The example scene of a box, a sphere and a torus with a sun
+  and a sky went from 118 lines to 27.
+- `BR_RICH`: shadows, ambient occlusion, sky, bloom and refinement.
+- Functions for material code: `br_sun_dir`, `br_sun_light`,
+  `br_sun_shadow`, `br_ambient`, so surface code can light itself (toon
+  shading). `examples/shaders.c`: toon shading, a pulsing alarm glow, flow
+  along a pipe; the same three in `docs/customizing.md`.
+- Material code that calls `br_time()` keeps its views drawing: while a
+  material uses it, each `br_update` at a new time is a change and
+  `br_wake` says now. Before, such code froze unless something else moved.
+- The header defines `_POSIX_C_SOURCE` for the hosted implementation when
+  it is included before any system header.
+
+Changed:
+
+- The default sky lights less and less blue: on a horizontal surface it
+  gives 27 percent of what the sun of `br_sun` gives (was 44), blue over
+  red 2.3 (was 2.6), so shadows are deeper and less blue; its ground is a
+  neutral grey that fades into the horizon's haze over about 12 degrees
+  (was 5, from a brown ground). Pictures under the default sky change;
+  the image tests' goldens `spheres`, `features`, `refined` and `cad` were
+  made again. Scenes with their own `br_env_set` colors or a picture
+  environment draw as before, but for the slower fade below the horizon.
+
+Fixed:
+
+- `br_torus` was wound inside out (its triangles clockwise seen from
+  outside), so back-face culling showed the inside of its far wall: dark
+  pinched spots on the inner ring and a streak along the outer edge, and
+  self-shadowing from the wrong side. A cone's apex now has the normal
+  halfway across each of its triangles instead of its first edge's.
+  `tests/core.c` checks every shape: unit normals that agree with the
+  surface, outward winding, one normal where seams meet.
+
 ## 1.3.1
 
 Fixed:

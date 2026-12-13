@@ -28,6 +28,11 @@
 // malloc-backed arena, a headless OpenGL context (EGL, no window), PNG
 // reading and writing, a clock and workers on pthreads.
 //
+// The short way (since 1.4) is a whole program in a dozen lines: br_start,
+// br_add, br_paint, br_spin, br_sun, br_frame (see "The short way" and
+// the hosted layer below). The full interface, used here, leaves the
+// window, the loop and the memory to the host.
+//
 // Example: a lit, shadowed box on a floor, drawn into a texture.
 //
 //     br_arena   a = br_newarena(1 << 20);                    // HOSTED
@@ -149,6 +154,12 @@
 #ifndef BRAYER_H
 #define BRAYER_H
 
+// The hosted layer needs POSIX; defined here for programs that include
+// brayer.h first (otherwise define it before the first system header).
+#if defined(BRAYER_IMPLEMENTATION) && (defined(BRAYER_HOSTED) || defined(BRAYER_SDL)) && !defined(_POSIX_C_SOURCE)
+#  define _POSIX_C_SOURCE 200809L
+#endif
+
 // Version and compatibility. Versions follow semantic versioning. Within
 // a major version, everything declared above the IMPLEMENTATION line keeps
 // source compatibility: no function, type, field or enum value is removed
@@ -160,9 +171,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 3
-#define BRAYER_VERSION_PATCH 1
-#define BRAYER_VERSION "1.3.1"
+#define BRAYER_VERSION_MINOR 4
+#define BRAYER_VERSION_PATCH 0
+#define BRAYER_VERSION "1.4.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -450,10 +461,21 @@ void       br_mat_drop(br_engine *, br_mat);
 //         vec2 uv;
 //         vec4 color;
 //     };
-//     uniform: br_time (seconds, the engine clock), br_params[2] (the
-//     material's params), br_slot (the node's slot, an integer).
+//     float br_time();          // seconds, the engine clock
+//     vec4  br_params[2];       // the material's params
+//     uint  br_slot;            // the node's slot
+//   and in surface code, the light as brayer's lighting sees it:
+//     vec3  br_sun_dir();       // unit, toward the sun (0 without one)
+//     vec3  br_sun_light();     // the sun's color times intensity
+//     float br_sun_shadow(vec3 world, vec3 normal);   // 1 lit .. 0 shadowed
+//     vec3  br_ambient(vec3 normal);   // the environment's diffuse light
 //
-// Brayer's lighting, shadows and fog then apply. A shader may also discard.
+// Brayer's lighting, shadows and fog then apply (with s.unlit, the code's
+// color is the result: toon shading lights itself with the functions
+// above). A shader may also discard. Code that calls br_time() changes
+// with the clock (since 1.4): while a material uses it, br_update counts
+// every new time as a change and br_wake says now, so views keep drawing
+// (each frame costs a full draw, as with anything moving).
 br_shader br_shader_make(br_engine *, br_str surface, br_str vertex);
 // Materials using it fall back to brayer's own shading.
 void      br_shader_drop(br_engine *, br_shader);
@@ -646,6 +668,9 @@ enum {
                            // a pass over the geometry)
     BR_HDR     = 1 << 9,   // HDR target and separate tone mapping pass
                            // (implied by BLOOM, AO, OUTLINE, REFINE)
+    // The rich look (since 1.4): sun shadows, ambient occlusion, the sky
+    // behind, a subtle bloom, still pictures refined. br_start's view.
+    BR_RICH    = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM | BR_REFINE,
 };
 enum { BR_TONE_NEUTRAL, BR_TONE_ACES, BR_TONE_LINEAR };
 typedef struct {
@@ -869,9 +894,52 @@ int32_t br_gltf_load(br_engine *, br_arena *scratch, br_str data,
 void    br_gltf_drop(br_engine *, br_gltf *);
 
 // ----------------------------------------------------------------------
+// The short way (since 1.4)
+// ----------------------------------------------------------------------
+
+// The common cases, one call each. Each is a few lines of the calls above
+// and returns the same handles, so everything above still applies to what
+// they make (br_mat_set, br_node_set, br_move, br_light_set, ...):
+//
+//     br_node box = br_add(e, br_box(e, (br_v3){1, 1, 1}),
+//                          br_paint(e, 0xe8853a, 0.4f, 0), (br_v3){0, 0.5f, 0});
+//     br_spin(e, box, (br_v3){0, 1.57f, 0});    // a quarter turn a second
+//     br_sun(e, (br_v3){-0.4f, -1, -0.3f});
+//     br_look(e, (br_v3){3, 2, 4}, (br_v3){0, 0.5f, 0});
+//
+// A material from a 0xRRGGBB color (sRGB, as color pickers give it), a
+// roughness (0.05 polished .. 1 matte; 0 takes 0.5) and metallic (0 paint,
+// plastic, wood; 1 metal).
+br_mat   br_paint(br_engine *, uint32_t rgb, float roughness, float metallic);
+// A top-level node drawing mesh with mat, at position.
+br_node  br_add(br_engine *, br_mesh, br_mat, br_v3 position);
+// Turns forever from where it is now: rate is an axis times its speed in
+// radians a second ({0, 1.57f, 0}: a quarter turn a second about +y).
+void     br_spin(br_engine *, br_node, br_v3 rate);
+// Moves to and fro about where it is now, amp metres each way, once every
+// period seconds (0: 1), forever.
+void     br_bob(br_engine *, br_node, br_v3 amp, float period);
+// Moves to position over seconds, easing in and out, from where it is
+// shown now (0 seconds: at once). A new glide while one is under way
+// takes over smoothly.
+void     br_glide(br_engine *, br_node, br_v3 position, float seconds);
+// A sun shining along direction: warm white (1, 0.96, 0.9), intensity 3
+// (daylight with the default sky), casting shadows.
+br_light br_sun(br_engine *, br_v3 direction);
+// The engine's main view: the view in the first slot (the first made,
+// unless it was dropped); {0} if there is none.
+br_view  br_main_view(br_engine *);
+// Points the main view's camera from eye at target.
+void     br_look(br_engine *, br_v3 eye, br_v3 target);
+
+// ----------------------------------------------------------------------
 // Hosted layer
 // ----------------------------------------------------------------------
 
+// BRAYER_SDL (since 1.4) adds a window to the hosted layer, and implies it.
+#if defined(BRAYER_SDL) && !defined(BRAYER_HOSTED)
+#  define BRAYER_HOSTED
+#endif
 #ifdef BRAYER_HOSTED
 // The hosted layer uses POSIX (clock_gettime, pthreads, dlopen): compile
 // the translation unit with _POSIX_C_SOURCE >= 200809L (or gnu99).
@@ -907,6 +975,53 @@ int32_t br_writepng(char const *path, int32_t w, int32_t h, uint8_t const *rgba)
 int32_t br_png_decode(br_arena *, br_str png, br_texdata *out);
 // glTF I/O for files: fetch relative to dir, decode PNG.
 br_gltfio br_hostgltf(char const *dir);
+//
+// A whole program (since 1.4): br_start makes the GL context, the engine
+// and its main view; br_frame shows it in a window, br_snap writes it to
+// a PNG; br_end frees it all.
+//
+//     #define BRAYER_IMPLEMENTATION
+//     #define BRAYER_SDL                 // windows through SDL3
+//     #include "brayer.h"
+//
+//     int main(void)
+//     {
+//         br_engine *e = br_start("hello", 960, 600);
+//         if (!e) return 1;
+//         br_spin(e, br_add(e, br_box(e, (br_v3){1, 1, 1}),
+//                           br_paint(e, 0xe8853a, 0.4f, 0),
+//                           (br_v3){0, 0.5f, 0}), (br_v3){0, 1, 0});
+//         br_sun(e, (br_v3){-0.4f, -1, -0.3f});
+//         while (br_frame(e)) {}
+//         br_end(e);
+//     }
+//
+// The view is w x h pixels with BR_RICH features (br_view_set changes
+// them), looking from (0, 2, 6) at (0, 0.5, 0); the environment is the
+// default sky. With a title, br_start opens a resizable window with an
+// OpenGL 4.5 context through SDL3: define BRAYER_SDL where the
+// implementation is compiled and link SDL3 (pkg-config sdl3); without
+// BRAYER_SDL a title is an error. With title 0 there is no window: it
+// draws offscreen in br_hostgl's context (no display needed). The clock
+// starts at 0. Diagnostics go to stderr. One at a time: br_start before
+// br_end of the last one returns null, as does any failure (said on
+// stderr).
+br_engine *br_start(char const *title, int32_t w, int32_t h);
+// One frame in br_start's window: waits for input or until br_wake (so
+// it sleeps while nothing moves), updates, and draws if the picture
+// changed. Dragging with the left button turns the camera about its
+// target, the wheel moves it nearer or further. Returns 0 once the
+// window is closed or Esc pressed (and at once without a window), so:
+// while (br_frame(e)) { ... your per-frame work ... }. A program that
+// must run on a schedule of its own (polling a PLC every 100 ms) states
+// changes as motion, or runs its own loop (docs/customizing.md).
+int32_t br_frame(br_engine *);
+// Draws the main view as it is at time seconds on br_start's clock, until
+// the picture is final (refined), and writes it to a PNG at path. Without
+// a window only. Returns 1 on success.
+int32_t br_snap(br_engine *, char const *path, double time);
+// Frees the engine, its memory, and the window and context if any.
+void    br_end(br_engine *);
 #endif
 
 #ifdef BRAYER_WEB
@@ -1490,6 +1605,7 @@ typedef struct {
 
 typedef struct {
     br_str  surface, vertex;
+    b32     timed;          // its code calls br_time(): it changes with the clock
 } br__shaderent;
 
 typedef struct {
@@ -1612,6 +1728,9 @@ struct br_engine {
     b32        env_dirty;
     float      sh[9][3];                     // environment irradiance, SH9
     br_v3      sky_zen, sky_hor, sky_gnd;
+    b32        timed;                        // a material's code calls br_time()
+    double     timed_now;                    // the time the picture was last bumped for it
+    uint64_t   timed_version;                // the version timed was found at
 };
 
 static void br__diag(br_engine *e, int32_t code, char const *msg)
@@ -2110,81 +2229,43 @@ void br_mesh_bounds(br_engine *e, br_mesh mh, br_v3 *lo, br_v3 *hi)
     if (hi) *hi = s < 0 ? z : e->meshv[s].hi;
 }
 
-// Shapes are built in the arena's free space and given back after.
+// Shapes. A generator writes a shape's vertices and triangles into a
+// br__shape; given null arrays it only counts them, so the sizes are known
+// exactly before anything is allocated. The tests call the generators
+// directly to check their normals against the analytic surface.
 typedef struct {
     br_v3 *p, *n;
     br_v2 *uv;
     uint32_t *ix;
     int32_t nv, ni;
-    br_v3 *kp;          // kept for picking, reserved first
-    uint32_t *ki;
-    int32_t kvcap, kicap;
 } br__shape;
-
-// Reserves the kept geometry, then the work arrays; *mk is set to the
-// mark after the kept part, for the caller's reset.
-static b32 br__shape_new(br_engine *e, br__shape *s, int32_t nv, int32_t ni, br_mark *mk)
-{
-    s->kp = 0;
-    s->ki = 0;
-    s->kvcap = nv;
-    s->kicap = ni;
-    if (!e->d.no_pick_geometry) {
-        s->kp = (br_v3 *)br__heap_alloc(e->arena, &e->heap, (iz)nv * (iz)sizeof(br_v3));
-        s->ki = (uint32_t *)br__heap_alloc(e->arena, &e->heap, (iz)ni * 4);
-    }
-    *mk = br_save(e->arena);
-    s->p = BR__NEW(e->arena, br_v3, nv);
-    s->n = BR__NEW(e->arena, br_v3, nv);
-    s->uv = BR__NEW(e->arena, br_v2, nv);
-    s->ix = BR__NEW(e->arena, uint32_t, ni);
-    s->nv = s->ni = 0;
-    return s->p && s->n && s->uv && s->ix;
-}
 
 static void br__sv(br__shape *s, br_v3 p, br_v3 n, float u, float v)
 {
-    s->p[s->nv] = p;
-    s->n[s->nv] = n;
-    s->uv[s->nv].x = u;
-    s->uv[s->nv].y = v;
+    if (s->p) {
+        s->p[s->nv] = p;
+        s->n[s->nv] = n;
+        s->uv[s->nv].x = u;
+        s->uv[s->nv].y = v;
+    }
     s->nv++;
 }
 
+// A triangle, counter-clockwise seen from outside (from where its normal
+// points): back faces are culled, so a shape wound the other way shows
+// its inside.
 static void br__st(br__shape *s, uint32_t a, uint32_t b, uint32_t c)
 {
-    s->ix[s->ni++] = a;
-    s->ix[s->ni++] = b;
-    s->ix[s->ni++] = c;
-}
-
-static br_mesh br__shape_make(br_engine *e, br__shape *s)
-{
-    br_meshdata md;
-    br_v3 *kp = s->kp;
-    uint32_t *ki = s->ki;
-    memset(&md, 0, sizeof md);
-    md.positions = s->p;
-    md.normals = s->n;
-    md.uvs = s->uv;
-    md.nvertices = s->nv;
-    md.indices = s->ix;
-    md.nindices = s->ni;
-    br_mesh m = br__mesh_make(e, &md, kp, ki, 1, s->kvcap, s->kicap);
-    if (!m.id) {   // the reservation is not kept by a mesh: given back
-        br__heap_free(&e->heap, kp, (iz)s->kvcap * (iz)sizeof(br_v3));
-        br__heap_free(&e->heap, ki, (iz)s->kicap * 4);
+    if (s->ix) {
+        s->ix[s->ni] = a;
+        s->ix[s->ni + 1] = b;
+        s->ix[s->ni + 2] = c;
     }
-    return m;
+    s->ni += 3;
 }
 
-br_mesh br_box(br_engine *e, br_v3 size)
+static void br__gen_box(br__shape *s, br_v3 size)
 {
-    br_mesh none = {0};
-    if (!e) return none;
-    br_mark mk = br_save(e->arena);
-    br__shape s;
-    if (!br__shape_new(e, &s, 24, 36, &mk)) { br_reset(e->arena, mk); return none; }
     br_v3 h = br__mul(size, 0.5f);
     for (int f = 0; f < 6; f++) {
         int ax = f / 2;
@@ -2194,136 +2275,171 @@ br_mesh br_box(br_engine *e, br_v3 size)
         u[(ax + 1) % 3] = 1;   // a right-handed frame per face
         v[(ax + 2) % 3] = 1;
         if (sg < 0) { float t[3]; memcpy(t, u, sizeof t); memcpy(u, v, sizeof u); memcpy(v, t, sizeof v); }
-        uint32_t b = (uint32_t)s.nv;
+        uint32_t b = (uint32_t)s->nv;
         for (int k = 0; k < 4; k++) {
             float a = (k == 1 || k == 2) ? 1.0f : -1.0f, c = (k >= 2) ? 1.0f : -1.0f;
             br_v3 p = br__v3((n[0] + a * u[0] + c * v[0]) * h.x, (n[1] + a * u[1] + c * v[1]) * h.y, (n[2] + a * u[2] + c * v[2]) * h.z);
-            br__sv(&s, p, br__v3(n[0], n[1], n[2]), (a + 1) / 2, 1 - (c + 1) / 2);
+            br__sv(s, p, br__v3(n[0], n[1], n[2]), (a + 1) / 2, 1 - (c + 1) / 2);
         }
-        br__st(&s, b, b + 1, b + 2);
-        br__st(&s, b, b + 2, b + 3);
+        br__st(s, b, b + 1, b + 2);
+        br__st(s, b, b + 2, b + 3);
     }
-    br_mesh m = br__shape_make(e, &s);
-    br_reset(e->arena, mk);
-    return m;
 }
 
-br_mesh br_sphere(br_engine *e, float r, int32_t detail)
+static void br__gen_sphere(br__shape *s, float r, int32_t detail)
 {
-    br_mesh none = {0};
-    if (!e) return none;
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 32, rings = BR__MAX(seg / 2, 2);
-    br_mark mk = br_save(e->arena);
-    br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * (rings + 1), seg * rings * 6, &mk)) { br_reset(e->arena, mk); return none; }
     for (int32_t j = 0; j <= rings; j++) {
         float th = BR__PI * (float)j / (float)rings;
         for (int32_t i = 0; i <= seg; i++) {
             float ph = 2 * BR__PI * (float)i / (float)seg;
             br_v3 n = br__v3(sinf(th) * sinf(ph), cosf(th), sinf(th) * cosf(ph));
-            br__sv(&s, br__mul(n, r), n, (float)i / (float)seg, (float)j / (float)rings);
+            br__sv(s, br__mul(n, r), n, (float)i / (float)seg, (float)j / (float)rings);
         }
     }
     for (int32_t j = 0; j < rings; j++)
         for (int32_t i = 0; i < seg; i++) {
             uint32_t a = (uint32_t)(j * (seg + 1) + i), b = a + (uint32_t)seg + 1;
-            if (j > 0) br__st(&s, a, b, a + 1);
-            if (j < rings - 1) br__st(&s, a + 1, b, b + 1);
+            if (j > 0) br__st(s, a, b, a + 1);
+            if (j < rings - 1) br__st(s, a + 1, b, b + 1);
         }
-    br_mesh m = br__shape_make(e, &s);
-    br_reset(e->arena, mk);
-    return m;
 }
 
-// A solid of revolution about +y from a profile of (radius, height)
-// points with normals; used for cylinders and cones.
-static br_mesh br__lathe(br_engine *e, float r, float h, int32_t detail, b32 cone)
+// A cylinder or a cone about +y, standing on y = 0.
+static void br__gen_lathe(br__shape *s, float r, float h, int32_t detail, b32 cone)
 {
-    br_mesh none = {0};
-    if (!e) return none;
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 32;
-    br_mark mk = br_save(e->arena);
-    br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * 4 + 2 * (seg + 2), seg * 12, &mk)) { br_reset(e->arena, mk); return none; }
     float slope = cone ? r / h : 0;
     for (int32_t i = 0; i <= seg; i++) {
         float ph = 2 * BR__PI * (float)i / (float)seg, sx = sinf(ph), cz = cosf(ph);
         br_v3 n = br__norm(br__v3(sx, slope, cz));
-        br__sv(&s, br__v3(sx * r, 0, cz * r), n, (float)i / (float)seg, 1);
-        br__sv(&s, br__v3(cone ? 0 : sx * r, h, cone ? 0 : cz * r), n, (float)i / (float)seg, 0);
+        br__sv(s, br__v3(sx * r, 0, cz * r), n, (float)i / (float)seg, 1);
+        if (cone) {   // the apex of triangle i: the normal halfway across it
+            float pm = ph + BR__PI / (float)seg;
+            br__sv(s, br__v3(0, h, 0), br__norm(br__v3(sinf(pm), slope, cosf(pm))), ((float)i + 0.5f) / (float)seg, 0);
+        } else {
+            br__sv(s, br__v3(sx * r, h, cz * r), n, (float)i / (float)seg, 0);
+        }
     }
     for (int32_t i = 0; i < seg; i++) {
         uint32_t a = (uint32_t)(2 * i);
-        br__st(&s, a, a + 2, a + 1);
-        if (!cone) br__st(&s, a + 1, a + 2, a + 3);
+        br__st(s, a, a + 2, a + 1);
+        if (!cone) br__st(s, a + 1, a + 2, a + 3);
     }
     for (int cap = 0; cap < (cone ? 1 : 2); cap++) {
         float y = cap ? h : 0, ny = cap ? 1.0f : -1.0f;
-        uint32_t c = (uint32_t)s.nv;
-        br__sv(&s, br__v3(0, y, 0), br__v3(0, ny, 0), 0.5f, 0.5f);
+        uint32_t c = (uint32_t)s->nv;
+        br__sv(s, br__v3(0, y, 0), br__v3(0, ny, 0), 0.5f, 0.5f);
         for (int32_t i = 0; i <= seg; i++) {
             float ph = 2 * BR__PI * (float)i / (float)seg;
-            br__sv(&s, br__v3(sinf(ph) * r, y, cosf(ph) * r), br__v3(0, ny, 0), 0.5f + 0.5f * sinf(ph), 0.5f + 0.5f * cosf(ph));
+            br__sv(s, br__v3(sinf(ph) * r, y, cosf(ph) * r), br__v3(0, ny, 0), 0.5f + 0.5f * sinf(ph), 0.5f + 0.5f * cosf(ph));
         }
         for (int32_t i = 0; i < seg; i++) {
-            if (cap) br__st(&s, c, c + 1 + (uint32_t)i, c + 2 + (uint32_t)i);
-            else br__st(&s, c, c + 2 + (uint32_t)i, c + 1 + (uint32_t)i);
+            if (cap) br__st(s, c, c + 1 + (uint32_t)i, c + 2 + (uint32_t)i);
+            else br__st(s, c, c + 2 + (uint32_t)i, c + 1 + (uint32_t)i);
         }
     }
-    br_mesh m = br__shape_make(e, &s);
-    br_reset(e->arena, mk);
-    return m;
 }
 
-br_mesh br_cylinder(br_engine *e, float r, float h, int32_t d) { return br__lathe(e, r, h, d, 0); }
-br_mesh br_cone(br_engine *e, float r, float h, int32_t d) { return br__lathe(e, r, h, d, 1); }
-
-br_mesh br_plane(br_engine *e, float w, float d)
+static void br__gen_plane(br__shape *s, float w, float d)
 {
-    br_mesh none = {0};
-    if (!e) return none;
-    br_mark mk = br_save(e->arena);
-    br__shape s;
-    if (!br__shape_new(e, &s, 4, 6, &mk)) { br_reset(e->arena, mk); return none; }
     br_v3 up = br__v3(0, 1, 0);
-    br__sv(&s, br__v3(-w / 2, 0, d / 2), up, 0, w > 0 ? d : 1);
-    br__sv(&s, br__v3(w / 2, 0, d / 2), up, w, d);
-    br__sv(&s, br__v3(w / 2, 0, -d / 2), up, w, 0);
-    br__sv(&s, br__v3(-w / 2, 0, -d / 2), up, 0, 0);
-    br__st(&s, 0, 1, 2);
-    br__st(&s, 0, 2, 3);
-    br_mesh m = br__shape_make(e, &s);
-    br_reset(e->arena, mk);
-    return m;
+    br__sv(s, br__v3(-w / 2, 0, d / 2), up, 0, w > 0 ? d : 1);
+    br__sv(s, br__v3(w / 2, 0, d / 2), up, w, d);
+    br__sv(s, br__v3(w / 2, 0, -d / 2), up, w, 0);
+    br__sv(s, br__v3(-w / 2, 0, -d / 2), up, 0, 0);
+    br__st(s, 0, 1, 2);
+    br__st(s, 0, 2, 3);
 }
 
-br_mesh br_torus(br_engine *e, float R, float r, int32_t detail)
+static void br__gen_torus(br__shape *s, float R, float r, int32_t detail)
 {
-    br_mesh none = {0};
-    if (!e) return none;
     int32_t seg = detail > 2 ? BR__MIN(detail, 512) : 48, tube = BR__MAX(seg / 2, 3);
-    br_mark mk = br_save(e->arena);
-    br__shape s;
-    if (!br__shape_new(e, &s, (seg + 1) * (tube + 1), seg * tube * 6, &mk)) { br_reset(e->arena, mk); return none; }
     for (int32_t i = 0; i <= seg; i++) {
         float a = 2 * BR__PI * (float)i / (float)seg;
         br_v3 c = br__v3(sinf(a) * R, 0, cosf(a) * R);
         for (int32_t j = 0; j <= tube; j++) {
             float b = 2 * BR__PI * (float)j / (float)tube;
             br_v3 n = br__v3(sinf(a) * cosf(b), sinf(b), cosf(a) * cosf(b));
-            br__sv(&s, br__add(c, br__mul(n, r)), n, (float)i / (float)seg, (float)j / (float)tube);
+            br__sv(s, br__add(c, br__mul(n, r)), n, (float)i / (float)seg, (float)j / (float)tube);
         }
     }
+    // i runs east round the ring, j up over the tube: (i, j), (i + 1, j),
+    // (i, j + 1) is counter-clockwise from outside. (Before 1.4 the order
+    // was reversed, so the torus showed the inside of its far wall.)
     for (int32_t i = 0; i < seg; i++)
         for (int32_t j = 0; j < tube; j++) {
             uint32_t a = (uint32_t)(i * (tube + 1) + j), b = a + (uint32_t)tube + 1;
-            br__st(&s, a, a + 1, b);
-            br__st(&s, a + 1, b + 1, b);
+            br__st(s, a, b, a + 1);
+            br__st(s, a + 1, b, b + 1);
         }
-    br_mesh m = br__shape_make(e, &s);
+}
+
+enum { BR__BOX, BR__SPHERE, BR__CYLINDER, BR__CONE, BR__PLANE, BR__TORUS };
+// a: the box's size; sphere (radius); cylinder, cone (radius, height);
+// plane (width, depth); torus (radius, tube).
+static void br__shape_gen(br__shape *s, int32_t kind, br_v3 a, int32_t detail)
+{
+    switch (kind) {
+    case BR__BOX:      br__gen_box(s, a); break;
+    case BR__SPHERE:   br__gen_sphere(s, a.x, detail); break;
+    case BR__CYLINDER: br__gen_lathe(s, a.x, a.y, detail, 0); break;
+    case BR__CONE:     br__gen_lathe(s, a.x, a.y, detail, 1); break;
+    case BR__PLANE:    br__gen_plane(s, a.x, a.y); break;
+    default:           br__gen_torus(s, a.x, a.y, detail); break;
+    }
+}
+
+// Counts, reserves the geometry kept for picking, then builds the work
+// arrays in the arena's free space and gives them back after.
+static br_mesh br__shape_mesh(br_engine *e, int32_t kind, br_v3 a, int32_t detail)
+{
+    br_mesh m = {0};
+    if (!e) return m;
+    br__shape s;
+    memset(&s, 0, sizeof s);
+    br__shape_gen(&s, kind, a, detail);
+    int32_t nv = s.nv, ni = s.ni;
+    br_v3 *kp = 0;
+    uint32_t *ki = 0;
+    if (!e->d.no_pick_geometry) {
+        kp = (br_v3 *)br__heap_alloc(e->arena, &e->heap, (iz)nv * (iz)sizeof(br_v3));
+        ki = (uint32_t *)br__heap_alloc(e->arena, &e->heap, (iz)ni * 4);
+    }
+    br_mark mk = br_save(e->arena);
+    s.p = BR__NEW(e->arena, br_v3, nv);
+    s.n = BR__NEW(e->arena, br_v3, nv);
+    s.uv = BR__NEW(e->arena, br_v2, nv);
+    s.ix = BR__NEW(e->arena, uint32_t, ni);
+    if (s.p && s.n && s.uv && s.ix) {
+        s.nv = s.ni = 0;
+        br__shape_gen(&s, kind, a, detail);
+        br_meshdata md;
+        memset(&md, 0, sizeof md);
+        md.positions = s.p;
+        md.normals = s.n;
+        md.uvs = s.uv;
+        md.nvertices = nv;
+        md.indices = s.ix;
+        md.nindices = ni;
+        m = br__mesh_make(e, &md, kp, ki, 1, nv, ni);
+    } else {
+        br__diag(e, BR_D_OOM, "br_mesh_make: no room for the shape");
+    }
+    if (!m.id) {   // the reservation is not kept by a mesh: given back
+        br__heap_free(&e->heap, kp, (iz)nv * (iz)sizeof(br_v3));
+        br__heap_free(&e->heap, ki, (iz)ni * 4);
+    }
     br_reset(e->arena, mk);
     return m;
 }
+
+br_mesh br_box(br_engine *e, br_v3 size) { return br__shape_mesh(e, BR__BOX, size, 0); }
+br_mesh br_sphere(br_engine *e, float r, int32_t d) { return br__shape_mesh(e, BR__SPHERE, br__v3(r, 0, 0), d); }
+br_mesh br_cylinder(br_engine *e, float r, float h, int32_t d) { return br__shape_mesh(e, BR__CYLINDER, br__v3(r, h, 0), d); }
+br_mesh br_cone(br_engine *e, float r, float h, int32_t d) { return br__shape_mesh(e, BR__CONE, br__v3(r, h, 0), d); }
+br_mesh br_plane(br_engine *e, float w, float d) { return br__shape_mesh(e, BR__PLANE, br__v3(w, d, 0), 0); }
+br_mesh br_torus(br_engine *e, float R, float r, int32_t d) { return br__shape_mesh(e, BR__TORUS, br__v3(R, r, 0), d); }
 
 // ----------------------------------------------------------------------
 // Textures, materials, shaders
@@ -2521,6 +2637,29 @@ static br_str br__strdup(br_engine *e, br_str s)
     return r;
 }
 
+static b32 br__has(br_str s, char const *word)
+{
+    iz n = (iz)strlen(word);
+    for (iz i = 0; s.data && i + n <= s.len; i++)
+        if (!memcmp(s.data + i, word, (size_t)n)) return 1;
+    return 0;
+}
+
+// Whether a live material's code calls br_time(), found again only after
+// something changed (an idle frame costs a comparison).
+static b32 br__timed(br_engine *e)
+{
+    if (e->timed_version == e->version) return e->timed;
+    e->timed = 0;
+    for (int32_t m = 1; m <= e->mats.hi && !e->timed; m++) {
+        if (!(e->mats.gen[m] & 1) || !e->matv[m].d.shader.id) continue;
+        int32_t sh = br__slot(&e->shaders, e->matv[m].d.shader.id);
+        e->timed = sh >= 0 && e->shaderv[sh].timed;
+    }
+    e->timed_version = e->version;
+    return e->timed;
+}
+
 br_shader br_shader_make(br_engine *e, br_str surface, br_str vertex)
 {
     br_shader none = {0};
@@ -2532,6 +2671,7 @@ br_shader br_shader_make(br_engine *e, br_str surface, br_str vertex)
     }
     e->shaderv[s].surface = br__strdup(e, surface);
     e->shaderv[s].vertex = br__strdup(e, vertex);
+    e->shaderv[s].timed = br__has(surface, "br_time") || br__has(vertex, "br_time");
     br_shader h = {br__handle(&e->shaders, s)};
     return h;
 }
@@ -3400,6 +3540,12 @@ void br_update(br_engine *e, double now)
         }
     }
     e->wake = wake;
+    // material code that calls br_time() changes the picture as time goes
+    if (br__timed(e) && now != e->timed_now) {
+        e->timed_now = now;
+        e->version++;
+        e->timed_version = e->version;
+    }
     br__world_update(e);
     e->update_ms = br__ms(e) - t0;
 }
@@ -3416,7 +3562,7 @@ double br_wake(br_engine *e)
         int32_t rf = v->d.refine_frames > 0 ? v->d.refine_frames : 16;
         if ((v->d.features & BR_REFINE) && v->refine < rf) return e->now;
     }
-    if (e->any_dirty || e->topo_dirty) return e->now;
+    if (e->any_dirty || e->topo_dirty || br__timed(e)) return e->now;
     return w;
 }
 
@@ -3478,7 +3624,7 @@ static br_v3 br__sky(br_engine *e, br_v3 d)
         float t = sqrtf(BR__MIN(y, 1.0f));
         c = br__add(br__mul(e->sky_hor, 1 - t), br__mul(e->sky_zen, t));
     } else {
-        float t = 1 - expf(y * 12);
+        float t = 1 - expf(y * 5);
         c = br__add(br__mul(e->sky_hor, 1 - t), br__mul(e->sky_gnd, t));
     }
     return c;
@@ -3504,9 +3650,14 @@ void br_env_set(br_engine *e, br_envdesc const *din)
     br_v3 z = br__v3(0, 0, 0);
     b32 noz = !memcmp(&d.zenith, &z, sizeof z), noh = !memcmp(&d.horizon, &z, sizeof z), nog = !memcmp(&d.ground, &z, sizeof z);
     if (d.kind == BR_ENV_SKY && noz && noh && nog) {
-        d.zenith = br__v3(0.16f, 0.30f, 0.62f);    // a clear day, linear
-        d.horizon = br__v3(0.62f, 0.70f, 0.80f);
-        d.ground = br__v3(0.22f, 0.20f, 0.18f);
+        // A clear day, linear. On a horizontal surface this sky gives 27
+        // percent of the light br_sun's sun gives from 63 degrees up (a
+        // clear sky gives roughly 15 to 30), blue over red 2.3. Before 1.4
+        // it gave 44 percent at 2.6: pale blue shadows, a flat picture.
+        // The ground is a neutral grey that fades into the horizon's haze.
+        d.zenith = br__v3(0.08f, 0.145f, 0.30f);
+        d.horizon = br__v3(0.49f, 0.56f, 0.66f);
+        d.ground = br__v3(0.24f, 0.23f, 0.22f);
     }
     if (d.kind == BR_ENV_COLOR) d.horizon = d.ground = d.zenith;
     if (d.kind == BR_ENV_IMAGE && (!d.pixels || d.width <= 1 || d.height <= 1 || d.width > 16384 || d.height > 8192)) {
@@ -4089,6 +4240,102 @@ int32_t br_pick(br_engine *e, br_view vh, float x, float y, br_hit *hit)
     return br_raycast(e, o, d, v->d.layers ? v->d.layers : ~0u, hit);
 }
 
+// ----------------------------------------------------------------------
+// The short way
+// ----------------------------------------------------------------------
+
+br_mat br_paint(br_engine *e, uint32_t rgb, float roughness, float metallic)
+{
+    br_matdesc d;
+    memset(&d, 0, sizeof d);
+    d.color = br_rgb(rgb);
+    d.roughness = roughness;
+    d.metallic = metallic;
+    if (!e) { br_mat none = {0}; return none; }
+    return br_mat_make(e, &d);
+}
+
+br_node br_add(br_engine *e, br_mesh mesh, br_mat mat, br_v3 position)
+{
+    br_nodedesc d;
+    memset(&d, 0, sizeof d);
+    d.mesh = mesh;
+    d.mat = mat;
+    d.position = position;
+    if (!e) { br_node none = {0}; return none; }
+    return br_node_make(e, &d);
+}
+
+void br_spin(br_engine *e, br_node n, br_v3 rate)
+{
+    br_motion m;
+    if (!e) return;
+    memset(&m, 0, sizeof m);
+    m.kind = BR_RATE;
+    m.start = e->now;
+    m.rate = br__v4(rate.x, rate.y, rate.z, 0);   // from (0,0,0,0): as shown now
+    br_move(e, n, BR_ROT, &m);
+}
+
+void br_bob(br_engine *e, br_node n, br_v3 amp, float period)
+{
+    br_motion m;
+    if (!e) return;
+    memset(&m, 0, sizeof m);
+    m.kind = BR_WAVE;
+    m.start = e->now;
+    m.from = br_shown(e, n, BR_POS);
+    m.amp = br__v4(amp.x, amp.y, amp.z, 0);
+    m.period = period > 0 ? period : 1;
+    br_move(e, n, BR_POS, &m);
+}
+
+void br_glide(br_engine *e, br_node n, br_v3 position, float seconds)
+{
+    br_motion m;
+    if (!e) return;
+    memset(&m, 0, sizeof m);
+    m.kind = seconds > 0 ? BR_TWEEN : BR_HOLD;
+    m.start = e->now;
+    m.to = br__v4(position.x, position.y, position.z, 0);
+    m.duration = seconds;
+    m.ease = BR_EASE_INOUT;
+    m.blend = seconds > 0 ? BR__MIN(seconds * 0.5f, 0.25f) : 0;   // no kink when it replaces one
+    br_move(e, n, BR_POS, &m);
+}
+
+br_light br_sun(br_engine *e, br_v3 direction)
+{
+    br_lightdesc d;
+    memset(&d, 0, sizeof d);
+    d.kind = BR_SUN;
+    d.direction = direction;
+    d.color = br__v3(1, 0.96f, 0.90f);   // sunlight, slightly warm against the sky
+    d.intensity = 3;
+    d.shadows = 1;
+    if (!e) { br_light none = {0}; return none; }
+    return br_light_make(e, &d);
+}
+
+br_view br_main_view(br_engine *e)
+{
+    br_view v = {0};
+    if (!e) return v;
+    for (int32_t s = 1; s <= e->views.hi; s++)
+        if (e->views.gen[s] & 1) { v.id = br__handle(&e->views, s); break; }
+    return v;
+}
+
+void br_look(br_engine *e, br_v3 eye, br_v3 target)
+{
+    br_view v = br_main_view(e);
+    if (!v.id) return;
+    br_camera c = br_view_get_camera(e, v);
+    c.position = eye;
+    c.target = target;
+    br_view_set_camera(e, v, &c, 0);
+}
+
 // ======================================================================
 // Backend: OpenGL 4.5 core
 // ======================================================================
@@ -4461,7 +4708,7 @@ static char const *const br__glsl_common_glsl[] = {
     "{\n"
     "    vec3 c;\n"
     "    if (d.y >= 0.0) c = mix(u_sky_hor.rgb, u_sky_zen.rgb, sqrt(min(d.y, 1.0)));\n"
-    "    else c = mix(u_sky_hor.rgb, u_sky_gnd.rgb, 1.0 - exp(d.y * 12.0));\n"
+    "    else c = mix(u_sky_hor.rgb, u_sky_gnd.rgb, 1.0 - exp(d.y * 5.0));\n"
     "    if (disk && u_sun_dir.w > 0.0) {\n"
     "        float s = max(dot(d, u_sun_dir.xyz), 0.0);\n"
     "        c += u_sun_color.rgb * (pow(s, 600.0) * 0.6 + pow(s, 24.0) * 0.04);\n"
@@ -4863,6 +5110,16 @@ static char const *const br__glsl_mesh_frag[] = {
     "};\n"
     "vec4 br_params[2];\n"
     "uint br_slot;\n"
+    "\n"
+    "// For material code (see br_shader_make), the light as brayer's lighting\n"
+    "// sees it: the direction toward the sun (unit; zero without one), the\n"
+    "// sun's light (color times intensity; zero without one), how much of it\n"
+    "// reaches a point (1 lit .. 0 in shadow; 1 in passes without lighting),\n"
+    "// and the environment's diffuse light for a normal.\n"
+    "vec3 br_sun_dir() { return u_sun_dir.w > 0.0 ? u_sun_dir.xyz : vec3(0.0); }\n"
+    "vec3 br_sun_light() { return u_sun_dir.w > 0.0 ? u_sun_color.rgb : vec3(0.0); }\n"
+    "float br_sun_shadow(vec3 world, vec3 normal);\n"
+    "vec3 br_ambient(vec3 normal) { return br_sh(normal); }\n"
     "//@SURFACE\n"
     "\n"
     "// A texture from the arrays; gradients are taken by the caller, outside\n"
@@ -4891,7 +5148,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    br_uvs u;\n"
     "    u.uv = v_uv;\n"
     "    u.dx = dFdx(v_uv);\n"
-    "    u.dy = dFdy(v_uv);\n"
+    "    u.dy = dFdy(v_uv);\n",
     "    u.tri = (floatBitsToUint(M.misc.w) & 8u) != 0u;\n"
     "    float k = 1.0 / max(M.misc.y, 1e-4);\n"
     "    vec3 p = v_world * k;\n"
@@ -4904,7 +5161,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    // sides that add under 2% are left out: a floor or a wall reads one\n"
     "    // projection, not three (derivatives are taken above, so the branches\n"
     "    // in br_mtex are safe)\n"
-    "    w = max(w - 0.02, 0.0);\n",
+    "    w = max(w - 0.02, 0.0);\n"
     "    u.w = w / (w.x + w.y + w.z);\n"
     "    return u;\n"
     "}\n"
@@ -4960,7 +5217,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    int nc = int(u_shadowp.y);\n"
     "    if (vz > u_splits[nc - 1]) return 1.0;\n"
     "    int c = 0;\n"
-    "    while (c < nc - 1 && vz > u_splits[c]) c++;\n"
+    "    while (c < nc - 1 && vz > u_splits[c]) c++;\n",
     "    float k = u_texel[c] * u_shadowp.z * (1.0 + 2.0 * sqrt(max(1.0 - NoL * NoL, 0.0)));\n"
     "    float s = br_shadow_cascade(c, world + n * k);\n"
     "    // the last cascade fades out over its last tenth\n"
@@ -4975,7 +5232,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "}\n"
     "\n"
     "struct br_pbr { vec3 n, v, dc, f0; float a, NoV, ecomp; };\n"
-    "\n",
+    "\n"
     "vec3 br_direct(br_pbr P, vec3 l, vec3 radiance)\n"
     "{\n"
     "    float NoL = dot(P.n, l);\n"
@@ -5030,7 +5287,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "        }\n"
     "        if (att > 0.0 && L.shadow.w > 0.0) {\n"
     "            // the light's shadow tile in the atlas: a spot's one, or the\n"
-    "            // cube face of a point light that faces this point; pushed out\n"
+    "            // cube face of a point light that faces this point; pushed out\n",
     "            // along the normal by about a texel here, 3x3 tent in 4 taps\n"
     "            int tile = int(L.shadow.x);\n"
     "            if (L.color.w < 1.5) {\n"
@@ -5041,7 +5298,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "            float k = sqrt(d2) * L.dir.w * (1.0 + 2.0 * sqrt(max(1.0 - dot(P.n, l) * dot(P.n, l), 0.0)));\n"
     "            vec4 sp = br_shadowmats[tile] * vec4(s.world + P.n * k, 1.0);\n"
     "            vec3 q3 = sp.xyz / sp.w;\n"
-    "            vec2 uv = q3.xy * 0.5 + 0.5;\n",
+    "            vec2 uv = q3.xy * 0.5 + 0.5;\n"
     "            if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && q3.z < 1.0) {\n"
     "                vec2 t = (vec2(float(tile % 4), float(tile / 4)) + uv) * 0.25, o = vec2(0.5) * u_shadowp.w;\n"
     "                float sh = texture(br_spotmap, vec3(t + vec2(-o.x, -o.y), q3.z)) + texture(br_spotmap, vec3(t + vec2(o.x, -o.y), q3.z))\n"
@@ -5061,6 +5318,12 @@ static char const *const br__glsl_mesh_frag[] = {
     "    return c;\n"
     "}\n"
     "\n"
+    "float br_sun_shadow(vec3 world, vec3 normal)\n"
+    "{\n"
+    "    float NoL = dot(normal, u_sun_dir.xyz);\n"
+    "    return u_sun_dir.w > 0.0 && NoL > 0.0 ? br_shadow(world, normal, NoL) : 0.0;\n"
+    "}\n"
+    "\n"
     "vec3 br_apply_fog(vec3 c, vec3 world)\n"
     "{\n"
     "    if (u_fog.w == 0.0) return c;\n"
@@ -5073,6 +5336,8 @@ static char const *const br__glsl_mesh_frag[] = {
     "    if (u_sun_dir.w > 0.0) fc += u_sun_color.rgb * 0.08 * pow(max(dot(d / dist, u_sun_dir.xyz), 0.0), 8.0);\n"
     "    return mix(c, fc, clamp(f, 0.0, 1.0));\n"
     "}\n"
+    "#else\n"
+    "float br_sun_shadow(vec3 world, vec3 normal) { return 1.0; }\n"
     "#endif\n"
     "\n"
     "void main()\n"
@@ -5097,7 +5362,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    if (base.a < M.emissive.w) discard;\n"
     "#endif\n"
     "#endif\n"
-    "#ifdef BR_DEPTH_ONLY\n"
+    "#ifdef BR_DEPTH_ONLY\n",
     "#ifdef BR_SURFACE_HOOK\n"
     "    br_surf s0;\n"
     "    s0.world = v_world; s0.normal = n; s0.view = vec3(0.0, 0.0, 1.0); s0.uv = v_uv; s0.color = base;\n"
@@ -5123,7 +5388,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "        tn.xy *= M.pbr.w;\n"
     "        vec3 t = v_tan.xyz - n * dot(n, v_tan.xyz);\n"
     "        if (dot(t, t) > 1e-12) {\n"
-    "            t = normalize(t);\n",
+    "            t = normalize(t);\n"
     "            vec3 b = cross(n, t) * (v_tan.w < 0.0 ? -1.0 : 1.0);\n"
     "            n = normalize(t * tn.x + b * tn.y + n * max(tn.z, 1e-3));\n"
     "        }\n"
@@ -9736,6 +10001,197 @@ br_gltfio br_hostgltf(char const *dir)
     io.fetch = br__hostfetch;
     io.decode = br__hostdecode;
     return io;
+}
+// ---- A whole program: br_start, br_frame, br_snap, br_end --------------
+
+#ifdef BRAYER_SDL
+#include <SDL3/SDL.h>
+#endif
+
+static struct {
+    br_engine *e;
+    br_arena   arena;
+    double     t0;
+#ifdef BRAYER_SDL
+    SDL_Window   *win;
+    SDL_GLContext gl;
+#endif
+} br__app;
+
+static void br__app_close(void);
+
+static void br__app_diag(void *ctx, br_diag const *d)
+{
+    (void)ctx;
+    fprintf(stderr, "brayer: %.*s\n", (int)d->msg.len, d->msg.data);
+}
+
+#ifdef BRAYER_SDL
+static br_glfn br__sdlproc(void *ctx, char const *name)
+{
+    (void)ctx;
+    return (br_glfn)SDL_GL_GetProcAddress(name);
+}
+#endif
+
+br_engine *br_start(char const *title, int32_t w, int32_t h)
+{
+    if (br__app.e) {
+        fprintf(stderr, "br_start: one at a time (br_end the last one first)\n");
+        return 0;
+    }
+    if (w <= 0 || h <= 0) {
+        fprintf(stderr, "br_start: the size must be positive\n");
+        return 0;
+    }
+    br_host host;
+    memset(&host, 0, sizeof host);
+    host.diag = br__app_diag;
+    int32_t pw = w, ph = h;
+    if (title) {
+#ifdef BRAYER_SDL
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            fprintf(stderr, "br_start: SDL: %s\n", SDL_GetError());
+            return 0;
+        }
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        br__app.win = SDL_CreateWindow(title, w, h, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        br__app.gl = br__app.win ? SDL_GL_CreateContext(br__app.win) : 0;
+        if (!br__app.gl) {
+            fprintf(stderr, "br_start: no OpenGL 4.5 window: %s\n", SDL_GetError());
+            if (br__app.win) SDL_DestroyWindow(br__app.win);
+            br__app.win = 0;
+            SDL_Quit();
+            return 0;
+        }
+        SDL_GL_SetSwapInterval(1);
+        SDL_GetWindowSizeInPixels(br__app.win, &pw, &ph);
+        host.glproc = br__sdlproc;
+#else
+        fprintf(stderr, "br_start: a window needs BRAYER_SDL defined where brayer's implementation is compiled (and SDL3 linked); title 0 draws without one\n");
+        return 0;
+#endif
+    } else {
+        host.glproc = br_hostgl();
+        if (!host.glproc) {
+            fprintf(stderr, "br_start: no headless OpenGL 4.5 (EGL)\n");
+            return 0;
+        }
+    }
+    br__app.arena = br_newarena(16 << 20);
+    br_engine *e = br_new(&br__app.arena, 0, &host);
+    br_viewdesc vd;
+    memset(&vd, 0, sizeof vd);
+    vd.width = pw;
+    vd.height = ph;
+    vd.features = BR_RICH;
+    vd.to_framebuffer = title != 0;
+    br_view v = br_view_make(e, &vd);
+    if (!e || !v.id) {
+        fprintf(stderr, "br_start: no engine or view\n");
+        br__app.e = e;
+        br__app_close();
+        return 0;
+    }
+    br_camera c;
+    memset(&c, 0, sizeof c);
+    c.position = br__v3(0, 2, 6);
+    c.target = br__v3(0, 0.5f, 0);
+    br_view_set_camera(e, v, &c, 0);
+    br__app.e = e;
+    br__app.t0 = br_hostclock(0);
+    br_update(e, 0);
+    return e;
+}
+
+int32_t br_frame(br_engine *e)
+{
+    if (!e || e != br__app.e) return 0;
+#ifdef BRAYER_SDL
+    if (!br__app.win) return 0;
+    br_view v = br_main_view(e);
+    double now = br_hostclock(0) - br__app.t0, wake = br_wake(e);
+    SDL_Event ev;
+    b32 have;
+    if (wake > now) {
+        double ms = (wake - now) * 1000 + 1;
+        have = SDL_WaitEventTimeout(&ev, wake > 1e300 || ms > 1e9 ? -1 : (Sint32)ms);
+    } else {
+        have = SDL_PollEvent(&ev);
+    }
+    for (; have; have = SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT) return 0;
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) return 0;
+        if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            br__view *vp = br__viewp(e, v);
+            if (vp) {
+                br_viewdesc d = vp->d;
+                d.width = ev.window.data1;
+                d.height = ev.window.data2;
+                br_view_set(e, v, &d);
+            }
+        }
+        if (ev.type == SDL_EVENT_MOUSE_MOTION && (ev.motion.state & SDL_BUTTON_LMASK) && v.id) {
+            br_camera c = br_orbit(br_view_get_camera(e, v), ev.motion.xrel * 0.008f, ev.motion.yrel * 0.008f, 1);
+            br_view_set_camera(e, v, &c, 0);
+        }
+        if (ev.type == SDL_EVENT_MOUSE_WHEEL && v.id) {
+            br_camera c = br_orbit(br_view_get_camera(e, v), 0, 0, powf(0.9f, ev.wheel.y));
+            br_view_set_camera(e, v, &c, 0);
+        }
+    }
+    br_update(e, br_hostclock(0) - br__app.t0);
+    if (br_draw(e, v)) SDL_GL_SwapWindow(br__app.win);
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int32_t br_snap(br_engine *e, char const *path, double time)
+{
+    if (!e || e != br__app.e) return 0;
+#ifdef BRAYER_SDL
+    if (br__app.win) {
+        fprintf(stderr, "br_snap: for br_start without a window\n");
+        return 0;
+    }
+#endif
+    br_view v = br_main_view(e);
+    br__view *vp = br__viewp(e, v);
+    if (!vp) return 0;
+    // the same time again changes nothing, so the view refines until done
+    for (int32_t i = 0; i < 256; i++) {
+        br_update(e, time);
+        if (!br_draw(e, v) && i > 0) break;
+    }
+    int32_t w = vp->d.width, h = vp->d.height;
+    uint8_t *rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+    int32_t ok = rgba && br_view_read(e, v, rgba) && br_writepng(path, w, h, rgba);
+    if (!ok) fprintf(stderr, "br_snap: could not write %s\n", path);
+    free(rgba);
+    return ok;
+}
+
+static void br__app_close(void)
+{
+    if (br__app.e) br_free(br__app.e);
+    br_freechain(&br__app.arena);
+#ifdef BRAYER_SDL
+    if (br__app.win) {
+        SDL_GL_DestroyContext(br__app.gl);
+        SDL_DestroyWindow(br__app.win);
+        SDL_Quit();
+    }
+#endif
+    memset(&br__app, 0, sizeof br__app);
+}
+
+void br_end(br_engine *e)
+{
+    if (e && e == br__app.e) br__app_close();
 }
 #endif   // BRAYER_HOSTED
 

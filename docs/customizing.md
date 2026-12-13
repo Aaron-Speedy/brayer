@@ -43,29 +43,91 @@ view's direction, at any distance from the origin.
 A shader made with `br_shader_make` adds your GLSL 4.50 to brayer's mesh
 shaders. A surface function runs per pixel after the material is read and
 before lighting; a vertex function runs per vertex after it is placed in
-the world. Either may be empty.
+the world. Either may be empty. A material uses it through `shader`, and
+passes it two vectors of its own, `params[0]` and `params[1]` (in the
+code, `br_params[0]` and `br_params[1]`), so one shader serves many
+materials.
+
+The surface function gets the surface as brayer has read it and may
+change any of it: `color`, `normal`, `metallic`, `roughness`,
+`occlusion`, `emissive`, and `unlit` (true: `color` is the result, shown
+as given, no lighting). Besides `br_time()` (seconds, the engine clock)
+and `br_slot` (the node), it can see the light as brayer's lighting does:
+`br_sun_dir()` (unit, toward the sun), `br_sun_light()` (its color times
+intensity), `br_sun_shadow(world, normal)` (1 lit to 0 in shadow) and
+`br_ambient(normal)` (the environment's diffuse light). The full list is
+in the header at `br_shader_make`. Three examples, all in
+`examples/shaders.c`:
+
+![Toon shading, a pulsing alarm glow, flow along two pipes](gallery/shaders.jpg)
+
+Toon shading: three flat tones from the sun and its shadows, ink at the
+outline. It lights itself, so it says `unlit`:
 
 ```c
-br_shader stripes = br_shader_make(e,
-    BR_S("void br_surface(inout br_surf s) {\n"
-         "  float y = s.world.y * br_params[0].x - br_time();\n"
-         "  float k = step(0.5, fract(y));\n"
-         "  s.color.rgb = mix(s.color.rgb, br_params[1].rgb, k);\n"
-         "}"),
-    BR_S(""));
-br_matdesc d = br_mat_defaults();
-d.shader = stripes;
-d.params[0] = (br_v4){4, 0, 0, 0};              // stripes a metre
-d.params[1] = br_rgb(0xffc857);                  // their color
-br_mat flow = br_mat_make(e, &d);
+br_shader toon = br_shader_make(e, BR_S(
+    "void br_surface(inout br_surf s)\n"
+    "{\n"
+    "    float l = max(dot(s.normal, br_sun_dir()), 0.0)\n"
+    "            * br_sun_shadow(s.world, s.normal);\n"
+    "    float tone = l > 0.45 ? 1.0 : l > 0.05 ? 0.72 : 0.48;\n"
+    "    float edge = 1.0 - smoothstep(0.2, 0.3, dot(s.normal, s.view));\n"
+    "    s.color.rgb = mix(s.color.rgb * tone, vec3(0.03), edge);\n"
+    "    s.unlit = true;\n"
+    "}\n"), BR_S(""));
+br_mat red = br_mat_make(e, &(br_matdesc){.color = br_rgb(0xe0533d),
+                                          .shader = toon});
 ```
 
-What the code sees (`br_surf`, `br_vert`, `br_params`, `br_time()`,
-`br_slot`) is listed in the header at `br_shader_make`. Brayer's
-lighting, shadows, fog and tone mapping apply to what the surface function
-leaves; set `s.unlit = true` to show `s.color` exactly as given. The code
-may `discard`. A vertex function moves geometry on the GPU (waves, wind,
-conveyor belts) at no CPU cost; picking does not see such movement.
+An alarm: the surface glows, pulsing. `params[0]` is the glow's color
+(rgb, brighter than 1 to bloom) and its pulses a second (w):
+
+```c
+br_shader pulse = br_shader_make(e, BR_S(
+    "void br_surface(inout br_surf s)\n"
+    "{\n"
+    "    float k = 0.5 - 0.5 * cos(6.2831853 * br_params[0].w * br_time());\n"
+    "    s.emissive += br_params[0].rgb * k * k;\n"
+    "}\n"), BR_S(""));
+br_mat tripped = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x6a2a24),
+    .shader = pulse, .params = {{1.6f, 0.1f, 0.05f, 2}}});
+```
+
+Flow in a pipe: stripes run along a cylinder (its `uv.y` runs along its
+length) at a set speed, edges softened by a pixel so they never shimmer.
+`params[0]`: stripes along the pipe (x) and stripes a second (y, its sign
+the direction); `params[1]`: their color (rgb) and glow (w):
+
+```c
+br_shader flow = br_shader_make(e, BR_S(
+    "void br_surface(inout br_surf s)\n"
+    "{\n"
+    "    float f = s.uv.y * br_params[0].x + br_time() * br_params[0].y;\n"
+    "    float w = fwidth(f) + 1e-4;\n"
+    "    float x = fract(f);\n"
+    "    float on = smoothstep(0.0, w, x) - smoothstep(0.35, 0.35 + w, x);\n"
+    "    s.color.rgb = mix(s.color.rgb, br_params[1].rgb, on);\n"
+    "    s.emissive += br_params[1].rgb * br_params[1].w * on;\n"
+    "}\n"), BR_S(""));
+br_mat water = br_mat_make(e, &(br_matdesc){.color = br_rgb(0x8f979e),
+    .metallic = 1, .roughness = 0.35f, .shader = flow,
+    .params = {{9, 1.5f}, {0.1f, 0.45f, 1, 0.6f}}});
+```
+
+Brayer's lighting, shadows, fog and tone mapping apply to what the
+surface function leaves (unless `unlit`). The code may `discard`.
+
+Code that calls `br_time()` changes with the clock. Since 1.4 brayer sees
+that in the source: while any material uses such a shader, every
+`br_update` at a new time counts as a change and `br_wake` says now, so
+the views keep drawing (each frame a full draw, as when anything moves).
+Drop the material, or give it another shader, and idle frames are free
+again. Before 1.4 such code froze unless something else moved.
+
+A vertex function moves geometry on the GPU (waves, wind, conveyor belts)
+at no CPU cost; picking does not see such movement. It gets `br_vert`
+(world position, normal, uv, color) and the same `br_time()`,
+`br_params` and `br_slot`.
 
 ## Passes of your own
 
@@ -108,7 +170,15 @@ growable arena (`br_newarena` in the hosted layer).
 
 ## Embedding in a window
 
-Brayer does not open windows. With SDL3, for example:
+The hosted layer can open one itself (since 1.4): define `BRAYER_SDL`
+where the implementation is compiled, link SDL3, and `br_start(title, w,
+h)` makes a window, a GL context, the engine and a view; `while
+(br_frame(e)) {}` shows it, sleeping while nothing moves, with the mouse
+turning and zooming the camera; `br_end` frees it all. Without a title
+`br_start` draws headless, and `br_snap` writes the picture to a PNG.
+
+A program with its own window, loop or memory uses the core directly.
+With SDL3, for example:
 
 ```c
 static br_glfn load(void *ctx, char const *name)   // the loader, wrapped

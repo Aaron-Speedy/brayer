@@ -48,6 +48,10 @@ than 1 imply `BR_HDR`. Measured costs are in `docs/performance.md`.
 
 These are starting points; every bit is independent.
 
+- **The rich look** (`BR_RICH`: `BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM |
+  BR_REFINE`, since 1.4): what `br_start` gives, the good-looking
+  default for a scene that has no reason to be lean.
+
 - **Lean HMI** (`BR_SHADOWS | BR_GRID`, 4x MSAA): one forward pass, exact
   display colors, shadows redrawn only where parts move. 8.8 ms a frame at
   1080p on the Vega 3 while hoists move, nothing when still.
