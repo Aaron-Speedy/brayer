@@ -270,3 +270,41 @@ static inline br_node scene_hello(br_engine *e)
     br_move(e, cube, BR_ROT, &(br_motion){.kind = BR_RATE, .rate = {0, 0.314f, 0}});
     return cube;
 }
+
+// A studio for what the other scenes leave out: a picture environment (made
+// here: a sky gradient with a bright patch for a sun), a spot light and a
+// point light both casting shadows, textures, a line; drawn with 4x
+// multisampling, a depth prepass, occlusion and bloom.
+static inline void scene_studio(br_engine *e)
+{
+    static float img[128 * 64 * 3];
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 128; x++) {
+            float *p = img + (y * 128 + x) * 3, t = (float)y / 63;
+            int sun = (x - 40) * (x - 40) + (y - 18) * (y - 18) < 9;
+            p[0] = sun ? 40 : y < 32 ? 0.25f + 0.5f * t : 0.35f;
+            p[1] = sun ? 36 : y < 32 ? 0.45f + 0.4f * t : 0.28f;
+            p[2] = sun ? 30 : y < 32 ? 0.9f : 0.2f;
+        }
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_IMAGE, .pixels = img, .width = 128, .height = 64, .intensity = 0.6f});
+    br_matdesc fd = br_mat_defaults();
+    fd.color_tex = sc_tiles(e, 0x9a948c, 0, 7);
+    fd.normal_tex = sc_tiles(e, 0, 1, 0);
+    fd.roughness = 0.7f;
+    br_node_make(e, &(br_nodedesc){.mesh = br_plane(e, 16, 16), .mat = br_mat_make(e, &fd)});
+    br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}), .mat = sc_mat(e, 0x3070c0, 0, 0.35f), .position = {-0.9f, 0.5f, 0},
+                                    .rotation = br_axis_angle((br_v3){0, 1, 0}, 0.5f)});
+    br_node_make(e, &(br_nodedesc){.mesh = br_sphere(e, 0.55f, 48), .mat = sc_mat(e, 0xd8d0c8, 1, 0.2f), .position = {0.8f, 0.55f, 0.3f}});
+    br_node_make(e, &(br_nodedesc){.mesh = br_torus(e, 0.45f, 0.12f, 48), .mat = sc_mat(e, 0xc03030, 0, 0.5f), .position = {0.2f, 0.12f, 1.4f}});
+    br_light_make(e, &(br_lightdesc){.kind = BR_SPOT, .position = {2.5f, 4, 2}, .direction = {-0.5f, -1, -0.4f}, .intensity = 60,
+                                     .range = 12, .outer = 0.6f, .inner = 0.4f, .shadows = 1, .color = {1, 0.9f, 0.75f}});
+    br_light_make(e, &(br_lightdesc){.kind = BR_POINT, .position = {-2.2f, 1.6f, 1.2f}, .intensity = 12, .range = 8, .shadows = 1,
+                                     .color = {0.5f, 0.7f, 1}});
+    br_v3 pts[2] = {{-2.5f, 0.01f, -1.5f}, {2.5f, 0.01f, -1.5f}};
+    uint32_t idx[2] = {0, 1};
+    br_mesh line = br_mesh_make(e, &(br_meshdata){.positions = pts, .nvertices = 2, .indices = idx, .nindices = 2, .flags = BR_MESH_LINES});
+    br_matdesc ld = br_mat_defaults();
+    ld.color = br_rgb(0xffd040);
+    ld.line_width = 3;
+    br_node_make(e, &(br_nodedesc){.mesh = line, .mat = br_mat_make(e, &ld)});
+}

@@ -4,7 +4,7 @@
 // brayer says a frame is needed), or, with ?test, draws every scene's test
 // picture, measures frame times and sends both to web/test.mjs.
 'use strict';
-const SCENES = ['hello', 'spheres', 'features', 'refined', 'line', 'cad', 'game'];
+const SCENES = ['hello', 'spheres', 'features', 'refined', 'line', 'cad', 'game', 'studio'];
 const MATH = [Math.sin, Math.cos, Math.tan, Math.asin, Math.acos, Math.atan, Math.atan2, Math.exp, Math.log, Math.log2,
   Math.log10, Math.pow, Math.cbrt, Math.hypot, Math.sinh, Math.cosh, Math.tanh, Math.expm1, Math.log1p, (a, b) => a % b, Math.sqrt];
 const logs = [];
@@ -49,7 +49,7 @@ async function show(n) {
 }
 
 async function test() {
-  const W = 512, H = 320, N = 60;
+  const W = 512, H = 320, N = 30;
   const out = { agent: navigator.userAgent, scenes: [] };
   for (let s = 0; s < SCENES.length; s++) {
     const canvas = document.createElement('canvas');
@@ -62,10 +62,15 @@ async function test() {
     const p = d.x.demo_shot();
     const first = performance.now() - t0;   // the engine, the scene, the shaders, the first picture
     await fetch(`/shot?name=${SCENES[s]}`, { method: 'POST', body: new Uint8Array(d.memory().buffer, p, W * H * 4).slice() });
+    // frame time: the best of five runs of N frames (each forced, the
+    // last read back), a busy machine's noise mostly left out
     d.x.demo_bench(10);
-    const t1 = performance.now();
-    d.x.demo_bench(N);
-    const ms = (performance.now() - t1) / N;
+    let ms = Infinity;
+    for (let k = 0; k < 5; k++) {
+      const t1 = performance.now();
+      d.x.demo_bench(N);
+      ms = Math.min(ms, (performance.now() - t1) / N);
+    }
     out.scenes.push({ name: SCENES[s], ms, first });
     d.gl.getExtension('WEBGL_lose_context')?.loseContext();
     canvas.remove();

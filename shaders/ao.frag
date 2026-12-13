@@ -9,12 +9,29 @@ layout(binding = 4) uniform sampler2D br_depth;
 uniform float u_radius;
 uniform vec2 u_src_px;   // 1 / the depth texture's size
 
+// Depth, filtered: planes stay planes. (GLSL ES 3.00: depth textures are
+// not filterable, so the four texels are read and mixed here.)
+float br_depth_at(vec2 uv)
+{
+#ifdef BR_ES
+    vec2 sz = vec2(textureSize(br_depth, 0)), t = uv * sz - 0.5, f = fract(t);
+    ivec2 i = ivec2(floor(t)), hi = ivec2(sz) - 1;
+    float a = texelFetch(br_depth, clamp(i, ivec2(0), hi), 0).r;
+    float b = texelFetch(br_depth, clamp(i + ivec2(1, 0), ivec2(0), hi), 0).r;
+    float c = texelFetch(br_depth, clamp(i + ivec2(0, 1), ivec2(0), hi), 0).r;
+    float d = texelFetch(br_depth, clamp(i + ivec2(1, 1), ivec2(0), hi), 0).r;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+#else
+    return textureLod(br_depth, uv, 0.0).r;
+#endif
+}
+
 // View-space position from depth with the projection's own terms (no
 // matrix products): perspective zv = -P14 / (d + P10), x and y back
 // through the jittered projection; orthographic zv = (d - P14) / P10.
 vec3 br_vpos(vec2 uv)
 {
-    float d = textureLod(br_depth, uv, 0.0).r;
+    float d = br_depth_at(uv);
     vec2 ndc = uv * 2.0 - 1.0;
     if (u_proj[3][3] == 0.0) {
         float zv = -u_proj[3][2] / (d + u_proj[2][2]);
@@ -27,7 +44,7 @@ vec3 br_vpos(vec2 uv)
 void main()
 {
     vec2 uv = v_uv;
-    float z0 = textureLod(br_depth, uv, 0.0).r;
+    float z0 = br_depth_at(uv);
     if (z0 <= 0.0) { o_color = vec4(1.0, 1e6, 0.0, 1.0); return; }
     vec3 P = br_vpos(uv);
     vec3 pr = br_vpos(uv + vec2(u_src_px.x, 0.0)) - P, pl = P - br_vpos(uv - vec2(u_src_px.x, 0.0));

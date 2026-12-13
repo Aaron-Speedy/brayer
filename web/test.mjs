@@ -115,6 +115,7 @@ function launch(browser) {
   }
   const gl = process.env.CHROMIUM_GL === 'swiftshader' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
                                                         : ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist'];
+  gl.push('--disable-gpu-vsync', '--disable-frame-rate-limit');
   const p = spawn(process.env.CHROMIUM || 'chromium', ['--headless=new', `--user-data-dir=${prof}`, '--no-first-run',
     '--no-default-browser-check', ...gl, ...(process.env.DEBUG ? ['--enable-logging=stderr'] : []), url],
     { stdio: ['ignore', 'ignore', process.env.DEBUG ? 'pipe' : 'ignore'], detached: true });
@@ -139,7 +140,7 @@ for (const b of browsers) {
     const d = px && px.length === W * H * 4 ? compare(b, s.name, px) : (ok(false, `${b} ${s.name}: no picture`), { mean: NaN, share: NaN });
     console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms.toFixed(2)} ms a frame, first picture ${s.first.toFixed(0)} ms`);
   }
-  ok(report.scenes.length === 7, `${b}: ${report.scenes.length} of 7 scenes`);
+  ok(report.scenes.length === 8, `${b}: ${report.scenes.length} of 8 scenes`);
   ok(report.canvas_worst <= 1, `${b}: the canvas differs from the view's picture by ${report.canvas_worst}`);
   console.log(`  canvas (to_framebuffer) against the view: worst ${report.canvas_worst} of 255`);
   ok(report.logs.length === 0, `${b}: brayer's diagnostics: ${report.logs.join(' | ')}`);

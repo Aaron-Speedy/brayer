@@ -112,6 +112,20 @@ static void test_hello(void)
     br_freechain(&a);
 }
 
+// what the other pictures leave out (web/demo.c draws it in browsers too)
+static void test_studio(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_studio(e);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .msaa = 4,
+        .features = BR_SHADOWS | BR_AO | BR_SKY | BR_PREPASS | BR_HDR | BR_BLOOM});
+    br_view_set_camera(e, v, &(br_camera){.position = {1.5f, 2.6f, 5.5f}, .target = {0, 0.4f, 0}, .fov = 0.8f}, 0);
+    shoot(e, v, 0, px);
+    golden("studio", px, 1.5, 0.01);
+    br_freechain(&a);
+}
+
 static void test_features(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -878,6 +892,7 @@ int main(int argc, char **argv)
     printf("render on %s\n", br_hostgl_renderer());
     test_png();
     test_hello();
+    test_studio();
     test_spheres();
     test_features();
     test_display_colors();
