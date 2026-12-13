@@ -1,8 +1,35 @@
 # Status
 
-Version 1.3.1 on master (`v1.0.0` to `v1.3.0` are tagged). Every number
-here is measured; the commands that repeat them are in
-`docs/performance.md`.
+Version 1.4.0 on branch `simple`, 1.3.1 on master (`v1.0.0` to `v1.3.0`
+are tagged). Every number here is measured; the commands that repeat them
+are in `docs/performance.md`.
+
+## 1.4.0
+
+- [x] Simple: the example scene (floor, turning box, bobbing metal
+      sphere, spinning torus, sun, sky, a window and a `--png` mode) went
+      from 118 lines to 27 (`br_start`, `br_add`, `br_paint`, `br_spin`,
+      `br_bob`, `br_sun`, `br_look`, `br_frame`, `br_snap`, `br_end`);
+      `hello_cube.c` from 53 to 20. Additions only: every 1.3 program
+      builds and runs unchanged.
+- [x] The torus: wound inside out since 1.0. Found by rendering it close
+      up (dark pinched spots on the inner ring, a streak on the outer
+      edge: the inside of the far wall, lit from behind) and confirmed by
+      the new shape check in `tests/core.c`, which fails on the old order
+      (torus: wound outward 0) and passes on every shape now.
+- [x] The default look: the default sky rebalanced (27 percent of the
+      sun's light on the ground, was 44; less blue), its ground fading
+      into haze; `BR_RICH` for `br_start`. Under picture environments
+      nothing changed (the showroom, still life and plant demos draw as
+      before). PBR checked by the existing reference test (Monte Carlo,
+      mean 0.59 of 255) and white furnace (0 of 255) after the change.
+- [x] Material code: helpers for the sun and environment; time-driven
+      code keeps drawing; toon, alarm and flow examples, compiled and
+      drawn headless. `run.sh` builds the `BRAYER_SDL` implementation and
+      both SDL examples, pedantic, under gcc and clang.
+- [x] `br_frame` tested through SDL's offscreen video driver (no display):
+      30 frames drawn while a cube turns, 0 after a quit event; `br_start`
+      one at a time; again after `br_end`.
 
 ## 1.3.1
 

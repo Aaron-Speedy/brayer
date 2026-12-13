@@ -841,6 +841,55 @@ static void test_reference(void)
     br_freechain(&a);
 }
 
+// The short way (1.4): br_start without a window, the one-call helpers,
+// br_snap refining to the end; material code that calls br_time() keeps
+// the view drawing, and stops when no material uses it.
+static void test_short_way(void)
+{
+    br_engine *e = br_start(0, 160, 90);
+    CHECK(e && !br_start(0, 16, 16), "br_start: one at a time");
+    CHECK(br_frame(e) == 0, "br_frame without a window returns 0");
+    br_add(e, br_plane(e, 8, 8), br_paint(e, 0x9aa0a6, 0.8f, 0), (br_v3){0, 0, 0});
+    br_node box = br_add(e, br_box(e, (br_v3){1, 1, 1}), br_paint(e, 0xe8853a, 0.4f, 0), (br_v3){0, 0.5f, 0});
+    br_node ball = br_add(e, br_sphere(e, 0.3f, 0), br_paint(e, 0xd8d8e0, 0.2f, 1), (br_v3){1, 1, 0});
+    br_spin(e, box, (br_v3){0, 1, 0});
+    br_bob(e, ball, (br_v3){0, 0.25f, 0}, 2);
+    br_glide(e, ball, (br_v3){-1, 1, 0}, 1);   // replaces the bob
+    br_sun(e, (br_v3){-0.4f, -1, -0.3f});
+    br_look(e, (br_v3){2, 2, 3}, (br_v3){0, 0.4f, 0});
+    CHECK(br_snap(e, ".work/short.png", 1.5), "br_snap");
+    br_v4 q = br_shown(e, box, BR_ROT), p = br_shown(e, ball, BR_POS);
+    br_stats st = br_view_stats(e, br_main_view(e));
+    CHECK(fabsf(2 * acosf(fminf(fabsf(q.w), 1)) - 1.5f) < 1e-3f && fabsf(p.x + 1) < 1e-4f && fabsf(p.y - 1) < 1e-4f,
+          "br_spin, br_glide: angle %.4f, position %.3f %.3f", 2 * acosf(fminf(fabsf(q.w), 1)), p.x, p.y);
+    CHECK(st.frames_drawn == 17, "br_snap refines to the end: %lld frames", (long long)st.frames_drawn);
+    br_arena a = br_newarena(1 << 20);
+    br_str f = br_readfile(&a, ".work/short.png");
+    br_texdata t;
+    CHECK(f.data && br_png_decode(&a, f, &t) && t.width == 160 && t.height == 90, "br_snap's PNG");
+    br_freechain(&a);
+    // a material whose code calls br_time(): drawn at every new time
+    br_stop(e, box, BR_ROT);
+    br_mat pulse = br_mat_make(e, &(br_matdesc){.shader = br_shader_make(e,
+        BR_S("void br_surface(inout br_surf s) { s.emissive += vec3(0.5 + 0.5 * sin(br_time())); }"), BR_S(""))});
+    br_add(e, br_box(e, (br_v3){0.3f, 0.3f, 0.3f}), pulse, (br_v3){1, 0.15f, 1});
+    int drawn = 0;
+    for (int i = 0; i < 40; i++) {
+        br_update(e, 2 + i * 0.02);
+        drawn += br_draw(e, br_main_view(e));
+    }
+    CHECK(drawn == 40 && br_wake(e) <= 2.8, "timed material code: %d of 40 frames drawn", drawn);
+    br_mat_drop(e, pulse);
+    for (int i = 0; i < 40; i++) {
+        br_update(e, 3 + i * 0.02);
+        br_draw(e, br_main_view(e));
+    }
+    CHECK(br_wake(e) > 1e300, "no timed material left: wake never");
+    br_end(e);
+    CHECK((e = br_start(0, 16, 16)) != 0, "br_start after br_end");
+    br_end(e);
+}
+
 static void test_png(void)
 {
     br_arena a = br_newarena(1 << 20);
@@ -877,6 +926,7 @@ int main(int argc, char **argv)
     test_options();
     test_grading();
     test_reference();
+    test_short_way();
     CHECK(ndiag == 0, "%d diagnostics", ndiag);
     printf("render: %d checks, %d failed\n", checks, fails);
     return fails != 0;

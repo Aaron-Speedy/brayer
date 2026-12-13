@@ -12,6 +12,7 @@ assets="-DAPP_ASSETS=\"$here/assets\""
 mkdir -p "$here/build"
 [ -f "$here/third_party/stb_image.h" ] || { echo "run examples/fetch_assets.py first" >&2; exit 1; }
 $cc $flags -o "$here/build/hello_cube" "$here/hello_cube.c" $libs
+$cc $flags -o "$here/build/shaders" "$here/shaders.c" $libs
 for d in stilllife plant viewer showroom alley stress plot launcher; do
     echo "  $d"
     $cc $flags $assets -o "$here/build/$d" "$here/$d.c" $libs

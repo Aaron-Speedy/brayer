@@ -103,7 +103,7 @@ vec3 br_sky_radiance(vec3 d, bool disk)
 {
     vec3 c;
     if (d.y >= 0.0) c = mix(u_sky_hor.rgb, u_sky_zen.rgb, sqrt(min(d.y, 1.0)));
-    else c = mix(u_sky_hor.rgb, u_sky_gnd.rgb, 1.0 - exp(d.y * 12.0));
+    else c = mix(u_sky_hor.rgb, u_sky_gnd.rgb, 1.0 - exp(d.y * 5.0));
     if (disk && u_sun_dir.w > 0.0) {
         float s = max(dot(d, u_sun_dir.xyz), 0.0);
         c += u_sun_color.rgb * (pow(s, 600.0) * 0.6 + pow(s, 24.0) * 0.04);

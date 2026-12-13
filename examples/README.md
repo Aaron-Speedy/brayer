@@ -1,13 +1,14 @@
 # Brayer examples
 
-Demos of Brayer, from a fifty-line spinning cube to a plant HMI, a CAD
+Demos of Brayer, from a twenty-line spinning cube to a plant HMI, a CAD
 viewer and a scene made only to be beautiful. Each is one small C file; all
 but `hello_cube.c` share `common/app.h`, a small framework that is not
 part of Brayer: an SDL3 window, mouse orbit, a Ctrl+K command palette, a
 stats overlay, text (stb_truetype, a system font), labels over the 3D
 picture, HDR and glTF loading (stb_image for JPEG), and offscreen
-screenshots, videos and benchmarks. Windowing stays here; `brayer.h` never
-sees SDL.
+screenshots, videos and benchmarks. `hello_cube.c` uses the hosted
+layer's own small window instead (`br_start` and `br_frame`, with
+`BRAYER_SDL` defined); the core of `brayer.h` never sees SDL.
 
 ```sh
 python3 examples/fetch_assets.py   # once: CC0 models, HDRIs, textures, stb
@@ -26,7 +27,8 @@ cc -std=c99 -O2 examples/hello_cube.c $(pkg-config --cflags --libs sdl3) -lm -ld
 
 | Demo | What it shows |
 | --- | --- |
-| `hello_cube.c` | The smallest program: one arena, a cube, a sun, a stated rotation. |
+| `hello_cube.c` | The smallest program: `br_start`, a cube on a floor, a sun, a stated rotation, `br_frame`. |
+| `shaders.c` | Material code: toon shading, a pulsing alarm glow and flow through a pipe, each a few lines of GLSL. |
 | `stilllife.c` | Something beautiful: a still life at golden hour, an HDR sky whose sun is taken out into a real shadowing light, contact shading, color grading, refinement, a slow camera path. |
 | `plant.c` | An industrial HMI: a packing line whose every state is stated motion (rollers, cartons, tank levels, fans), labels reading the same motion the picture shows, an alarm as an outline and a pulsing tint, picking. Stop the line and frames stop: idle costs nothing. |
 | `viewer.c` | A CAD and glTF viewer: open any .gltf or .glb, orbit, pick parts, isolate one, cut a section (custom surface code fills the cut with a cap color), small-feature culling, a turntable. |

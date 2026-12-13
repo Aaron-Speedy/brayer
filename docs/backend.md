@@ -48,6 +48,19 @@ The GLSL sources are in `shaders/` and embedded into the header by
 Programs are built on first use and kept. The host's `shader` callback
 sees every source and may replace it.
 
+### Shader changes for other backends to follow
+
+- 2026-12-13 (1.4.0, branch `simple`): `common.glsl`: the procedural
+  sky's ground fades in as `1.0 - exp(d.y * 5.0)` (was `12.0`; the CPU's
+  `br__sky` matches, and the default sky colors in `br_env_set` changed,
+  which is data, not shader code). `mesh.frag`: four functions for
+  material code, declared before `//@SURFACE`: `br_sun_dir()`,
+  `br_sun_light()`, `br_ambient(n)` (defined there) and
+  `br_sun_shadow(world, n)` (a prototype, defined after `br_shadow` in the
+  lit variant, and as `return 1.0;` in `BR_DEPTH_ONLY` and
+  `BR_OUTLINE_PASS`, so surface code compiles in every variant). No
+  uniform, binding or pass changed.
+
 ## Another backend
 
 Every GPU call is in the header's "Backend" section, behind a dozen

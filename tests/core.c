@@ -271,6 +271,62 @@ static void test_limits(void)
     }
 }
 
+// Generated shapes: every normal is unit, agrees with the analytic normal
+// of the surface (at the centroid of each triangle it belongs to), and
+// faces the way the triangle winds (counter-clockwise from outside, as
+// back faces are culled); smooth shapes have one normal where seams meet.
+static br_v3 analytic(int kind, br_v3 a, br_v3 c)
+{
+    float rho = sqrtf(c.x * c.x + c.z * c.z), e = 1e-4f;
+    switch (kind) {
+    case BR__BOX: {
+        float qx = fabsf(c.x) / a.x, qy = fabsf(c.y) / a.y, qz = fabsf(c.z) / a.z;
+        if (qx >= qy && qx >= qz) return (br_v3){c.x > 0 ? 1.0f : -1.0f, 0, 0};
+        if (qy >= qz) return (br_v3){0, c.y > 0 ? 1.0f : -1.0f, 0};
+        return (br_v3){0, 0, c.z > 0 ? 1.0f : -1.0f};
+    }
+    case BR__SPHERE: return br__norm(c);
+    case BR__CYLINDER:
+        if (c.y < e) return (br_v3){0, -1, 0};
+        if (c.y > a.y - e) return (br_v3){0, 1, 0};
+        return (br_v3){c.x / rho, 0, c.z / rho};
+    case BR__CONE:
+        if (c.y < e) return (br_v3){0, -1, 0};
+        return br__norm((br_v3){c.x / rho, a.x / a.y, c.z / rho});
+    case BR__PLANE: return (br_v3){0, 1, 0};
+    default: return br__norm(br__sub(c, br__mul((br_v3){c.x, 0, c.z}, a.x / rho)));
+    }
+}
+
+static void test_shapes(void)
+{
+    static br_v3 p[8192], n[8192];
+    static br_v2 uv[8192];
+    static uint32_t ix[32768];
+    br_v3 args[] = {{1, 2, 3}, {0.6f, 0, 0}, {0.5f, 1, 0}, {0.5f, 1, 0}, {12, 12, 0}, {0.6f, 0.18f, 0}};
+    char const *names[] = {"box", "sphere", "cylinder", "cone", "plane", "torus"};
+    for (int k = BR__BOX; k <= BR__TORUS; k++) {
+        br__shape s = {p, n, uv, ix, 0, 0};
+        br__shape_gen(&s, k, args[k], 0);
+        int unit = 1, agree = 1, wound = 1, seams = 1;
+        float worst = 1;
+        for (int v = 0; v < s.nv; v++) unit &= fabsf(br__len(n[v]) - 1) < 1e-4f;
+        for (int t = 0; t < s.ni; t += 3) {
+            br_v3 a = p[ix[t]], b = p[ix[t + 1]], c = p[ix[t + 2]];
+            br_v3 an = analytic(k, k == BR__BOX ? br__mul(args[k], 0.5f) : args[k], br__mul(br__add(br__add(a, b), c), 1 / 3.0f));
+            wound &= br__dot(br__norm(br__cross(br__sub(b, a), br__sub(c, a))), an) > 0.9f;
+            for (int i = 0; i < 3; i++) worst = fminf(worst, br__dot(n[ix[t + i]], an));
+        }
+        agree = worst > 0.95f;
+        if (k == BR__SPHERE || k == BR__TORUS)   // smooth: one normal per point
+            for (int u = 0; u < s.nv; u++)
+                for (int v = u + 1; v < s.nv; v++)
+                    if (br__len(br__sub(p[u], p[v])) < 1e-5f && br__dot(n[u], n[v]) < 0.9999f) seams = 0;
+        CHECK(unit && agree && wound && seams, "%s: unit %d, normals agree with the surface %d (worst cos %.3f), "
+              "wound outward %d, continuous at seams %d", names[k], unit, agree, worst, wound, seams);
+    }
+}
+
 // Long-running apps make and drop things for as long as they run: the
 // engine's arena must not grow once the churn is steady.
 static void test_churn(void)
@@ -350,6 +406,7 @@ int main(void)
     test_tree();
     test_camera_path();
     test_pick();
+    test_shapes();
     test_limits();
     test_churn();
     test_workers();
