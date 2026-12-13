@@ -5218,6 +5218,9 @@ static char const *const br__glsl_mesh_vert[] = {
     "\n"
     "#ifdef BR_SHADOW_PASS\n"
     "uniform mat4 u_lvp;\n"
+    "#ifdef BR_ES\n"
+    "uniform int u_pancake;   // no depth clamp: casters before the near plane flattened onto it\n"
+    "#endif\n"
     "#endif\n"
     "\n"
     "struct br_vert { vec3 world; vec3 normal; vec2 uv; vec4 color; };\n"
@@ -5258,7 +5261,10 @@ static char const *const br__glsl_mesh_vert[] = {
     "    v_slot = a_slot;\n"
     "#ifdef BR_SHADOW_PASS\n"
     "    gl_Position = u_lvp * vec4(v.world, 1.0);\n"
-    "#else\n"
+    "#ifdef BR_ES\n"
+    "    if (u_pancake != 0) gl_Position.z = max(gl_Position.z, 0.0);\n"
+    "#endif\n"
+    "#else\n",
     "    gl_Position = u_vp * vec4(v.world, 1.0);\n"
     "#endif\n"
     "}\n"
@@ -5660,10 +5666,11 @@ struct br__gl {
     b32      stray;                   // GL errors were found left by other code (reported once per engine)
     // the GLES3 profile: storage buffers and vertices as textures, a
     // framebuffer for baking, the binding qualifiers taken out of the
-    // program being built (set once it links), no clip control
+    // program being built (set once it links), no clip control or depth
+    // clamp (WebGL 2 without EXT_clip_control, EXT_depth_clamp)
     unsigned scene_tex, frame_tex, line_tex, vtx_tex, bake_fbo;
     int32_t  frame_rows, line_rows, mat_base;
-    b32      noclip;
+    b32      noclip, noclamp;
     struct { char name[40]; int32_t unit, block; } esb[64];   // (inactive #if branches count too)
     int32_t  nesb;
 };
@@ -5836,8 +5843,12 @@ static b32 br__gl_init(br_engine *e)
         if (f->GetError()) g->noclip = 1;
         else f->ClipControl(BR__GL_LOWER_LEFT, BR__GL_NEGATIVE_ONE_TO_ONE);
         while (f->GetError()) {}
+        f->Enable(BR__GL_DEPTH_CLAMP);   // EXT_depth_clamp, or shadow casters flattened in the shader
+        if (f->GetError()) g->noclamp = 1;
+        f->Disable(BR__GL_DEPTH_CLAMP);
+        while (f->GetError()) {}
 #ifdef BRAYER_GLES3_NOCLIP
-        g->noclip = 1;   // (to test the fallback on a desktop context)
+        g->noclip = g->noclamp = 1;   // (to test the fallbacks on a desktop context: WebGL 2 alone)
 #endif
     }
     f->CreateBuffers(1, &g->sentinel);
@@ -7824,7 +7835,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
     if (nc) {
         f->Enable(BR__GL_DEPTH_TEST);
         f->DepthFunc(BR__GL_LESS);
-        f->Enable(BR__GL_DEPTH_CLAMP);
+        if (!G->noclamp) f->Enable(BR__GL_DEPTH_CLAMP);
         f->Enable(BR__GL_POLYGON_OFFSET_FILL);
         f->PolygonOffset(1.5f, 1.0f);
         f->Disable(BR__GL_CULL_FACE);
@@ -7846,11 +7857,12 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
                 int32_t pp = L.batches[b].pipe & ~2;
                 unsigned p = br__prog(e, BR__P_SHADOW, pp);
                 if (p) f->ProgramUniformMatrix4fv(p, br__loc(e, p, "u_lvp"), 1, 0, vps[c].m);
+                if (p && BR__ES) f->ProgramUniform1i(p, br__loc(e, p, "u_pancake"), G->noclamp);
             }
             br__draw_batches(e, &L, cb0[c], cb1[c], BR__P_SHADOW, 0, 1, 0, 0, &calls);
             if (part) f->Disable(BR__GL_SCISSOR_TEST);
         }
-        f->Disable(BR__GL_DEPTH_CLAMP);
+        if (!G->noclamp) f->Disable(BR__GL_DEPTH_CLAMP);
         f->Disable(BR__GL_POLYGON_OFFSET_FILL);
         f->ColorMask(1, 1, 1, 1);
     }
@@ -7873,6 +7885,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
         for (int32_t b = sb0[t]; b < sb1[t]; b++) {
             unsigned p = br__prog(e, BR__P_SHADOW, L.batches[b].pipe & ~2);
             if (p) f->ProgramUniformMatrix4fv(p, br__loc(e, p, "u_lvp"), 1, 0, spots[t].lvp.m);
+            if (p && BR__ES) f->ProgramUniform1i(p, br__loc(e, p, "u_pancake"), 0);
         }
         br__draw_batches(e, &L, sb0[t], sb1[t], BR__P_SHADOW, 0, 1, 0, 0, &calls);
         f->Disable(BR__GL_SCISSOR_TEST);

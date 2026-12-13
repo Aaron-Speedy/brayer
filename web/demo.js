@@ -51,12 +51,15 @@ async function show(n) {
 async function test() {
   const W = 512, H = 320, N = 30;
   const out = { agent: navigator.userAgent, scenes: [] };
-  for (let s = 0; s < SCENES.length; s++) {
+  const which = q.has('scenes') ? q.get('scenes').split(',').map(Number) : SCENES.map((_, i) => i);
+  for (const s of which) {
     const canvas = document.createElement('canvas');
     canvas.width = W, canvas.height = H;
     document.body.append(canvas);
     const d = await load(canvas);
     out.renderer = renderer(d.gl);
+    out.ext = ['EXT_color_buffer_float', 'EXT_clip_control', 'EXT_depth_clamp', 'EXT_texture_filter_anisotropic', 'WEBGL_multi_draw']
+      .filter(n => d.gl.getExtension(n)).join(' ');
     const t0 = performance.now();
     if (!d.x.demo_start(s, W, H, 0)) throw new Error(`demo_start ${SCENES[s]} failed`);
     const p = d.x.demo_shot();
@@ -64,9 +67,9 @@ async function test() {
     await fetch(`/shot?name=${SCENES[s]}`, { method: 'POST', body: new Uint8Array(d.memory().buffer, p, W * H * 4).slice() });
     // frame time: the best of five runs of N frames (each forced, the
     // last read back), a busy machine's noise mostly left out
-    d.x.demo_bench(10);
-    let ms = Infinity;
-    for (let k = 0; k < 5; k++) {
+    let ms = NaN;
+    if (!q.has('nobench')) d.x.demo_bench(10), ms = Infinity;
+    for (let k = 0; k < 5 && !q.has('nobench'); k++) {
       const t1 = performance.now();
       d.x.demo_bench(N);
       ms = Math.min(ms, (performance.now() - t1) / N);

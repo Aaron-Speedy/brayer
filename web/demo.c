@@ -89,6 +89,14 @@ static void view(br_viewdesc d, br_camera c)
     br_view_set_camera(e, v, &c, 0);
 }
 
+// the view's features (BR_SHADOWS, ...) and multisampling, changed
+EXPORT(demo_features) void demo_features(uint32_t features, int32_t msaa)
+{
+    vd.features = features;
+    vd.msaa = msaa;
+    br_view_set(e, v, &vd);
+}
+
 // the canvas's new size in pixels
 EXPORT(demo_resize) void demo_resize(int32_t w, int32_t h)
 {

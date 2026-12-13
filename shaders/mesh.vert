@@ -46,6 +46,9 @@ flat out uint v_slot;
 
 #ifdef BR_SHADOW_PASS
 uniform mat4 u_lvp;
+#ifdef BR_ES
+uniform int u_pancake;   // no depth clamp: casters before the near plane flattened onto it
+#endif
 #endif
 
 struct br_vert { vec3 world; vec3 normal; vec2 uv; vec4 color; };
@@ -86,6 +89,9 @@ void main()
     v_slot = a_slot;
 #ifdef BR_SHADOW_PASS
     gl_Position = u_lvp * vec4(v.world, 1.0);
+#ifdef BR_ES
+    if (u_pancake != 0) gl_Position.z = max(gl_Position.z, 0.0);
+#endif
 #else
     gl_Position = u_vp * vec4(v.world, 1.0);
 #endif

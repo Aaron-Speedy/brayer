@@ -6,7 +6,9 @@
 // does), and prints frame times. Pictures and differences land in
 // .work/web/BROWSER-NAME.png and .diff.png.
 //   node web/test.mjs [chromium] [firefox]      (after sh web/build.sh)
-//   CHROMIUM=path FIREFOX=path; CHROMIUM_GL=swiftshader for a CPU WebGL
+//   CHROMIUM=path FIREFOX=path; CHROMIUM_GL=swiftshader for a CPU WebGL;
+//   SCENES=0,7 (some, by number); NOBENCH=1 (pictures only); TIMEOUT=seconds (180); DEBUG=1 (GL errors
+//   by import, the browser's WebGL messages)
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -102,7 +104,7 @@ const server = http.createServer((req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${server.address().port}/index.html?test${process.env.DEBUG ? '&debug' : ''}`;
+const url = `http://127.0.0.1:${server.address().port}/index.html?test${process.env.DEBUG ? '&debug' : ''}${process.env.SCENES ? '&scenes=' + process.env.SCENES : ''}${process.env.NOBENCH ? '&nobench' : ''}`;
 
 function launch(browser) {
   const prof = path.join(work, 'profile-' + browser);
@@ -130,17 +132,19 @@ for (const b of browsers) {
     const p = launch(b);
     current.proc = p;
     p.on('error', e => resolve({ error: `${b}: ${e.message}` }));
-    setTimeout(() => resolve({ error: `${b}: no report in 180 s` }), 180000);
+    const secs = +(process.env.TIMEOUT || 180);
+    setTimeout(() => resolve({ error: `${b}: no report in ${secs} s` }), secs * 1000);
   });
   try { process.kill(-current.proc.pid, 'SIGKILL'); } catch {}
-  console.log(`${b}: ${report.renderer || '?'}`);
+  console.log(`${b}: ${report.renderer || '?'}${report.ext ? '; ' + report.ext : ''}`);
   if (report.error) { ok(false, report.error); (report.logs || []).forEach(l => console.log('  brayer: ' + l)); continue; }
   for (const s of report.scenes) {
     const px = current.shots[s.name];
     const d = px && px.length === W * H * 4 ? compare(b, s.name, px) : (ok(false, `${b} ${s.name}: no picture`), { mean: NaN, share: NaN });
-    console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms.toFixed(2)} ms a frame, first picture ${s.first.toFixed(0)} ms`);
+    console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms == null ? "" : s.ms.toFixed(2) + " ms a frame, "}first picture ${s.first.toFixed(0)} ms`);
   }
-  ok(report.scenes.length === 8, `${b}: ${report.scenes.length} of 8 scenes`);
+  const want = process.env.SCENES ? process.env.SCENES.split(',').length : 8;
+  ok(report.scenes.length === want, `${b}: ${report.scenes.length} of ${want} scenes`);
   ok(report.canvas_worst <= 1, `${b}: the canvas differs from the view's picture by ${report.canvas_worst}`);
   console.log(`  canvas (to_framebuffer) against the view: worst ${report.canvas_worst} of 255`);
   ok(report.logs.length === 0, `${b}: brayer's diagnostics: ${report.logs.join(' | ')}`);

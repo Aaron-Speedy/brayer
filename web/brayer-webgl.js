@@ -84,12 +84,12 @@ function brayerWebGL(gl, memory, debug) {
       putint(p, typeof v === 'number' ? v : v && v.length ? v[0] : v ? 1 : 0);
     },
     br_gl_Enable: cap => {
-      if (cap === 0x864F) { if (ext.clamp) gl.enable(cap); return; }   // DEPTH_CLAMP
+      if (cap === 0x864F) { if (ext.clamp) gl.enable(cap); else err = err || 0x0500; return; }   // DEPTH_CLAMP: brayer asks once
       if (cap === 0x8DB9 || cap === 0x884F) return;   // sRGB writes, seamless cubes: always on in WebGL 2
       gl.enable(cap);
     },
     br_gl_Disable: cap => {
-      if (cap === 0x864F) { if (ext.clamp) gl.disable(cap); return; }
+      if (cap === 0x864F) { if (ext.clamp) gl.disable(cap); else err = err || 0x0500; return; }
       if (cap === 0x8DB9 || cap === 0x884F) return;
       gl.disable(cap);
     },
@@ -102,7 +102,7 @@ function brayerWebGL(gl, memory, debug) {
     br_gl_BlendFunc: (s, d) => gl.blendFunc(s, d),
     br_gl_BlendColor: (r, g, b, a) => gl.blendColor(r, g, b, a),
     br_gl_PolygonOffset: (f, u) => gl.polygonOffset(f, u),
-    br_gl_ClipControl: (origin, depth) => { if (ext.clip) ext.clip.clipControlEXT(origin, depth); else err = 0x0502; },
+    br_gl_ClipControl: (origin, depth) => { if (ext.clip) ext.clip.clipControlEXT(origin, depth); else err = err || 0x0502; },
     br_gl_DrawArrays: (m, first, n) => gl.drawArrays(m, first, n),
     br_gl_DrawArraysInstanced: (m, first, n, k) => gl.drawArraysInstanced(m, first, n, k),
     br_gl_DrawElementsInstanced: (m, n, type, off, k) => gl.drawElementsInstanced(m, n, type, off, k),
