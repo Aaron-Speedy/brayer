@@ -171,9 +171,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 4
+#define BRAYER_VERSION_MINOR 5
 #define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.4.0"
+#define BRAYER_VERSION "1.5.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>

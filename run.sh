@@ -7,7 +7,10 @@
 #                     the CPU tests under ASan and UBSan with both; the
 #                     GPU image tests (UBSan; skipped without headless GL
 #                     4.5); the fuzz corpus replayed under ASan and UBSan;
-#                     the tests built with avcc too
+#                     the tests built with avcc too; the GPU tests on the
+#                     GLES3 profile; the web build in headless Chromium and
+#                     Firefox (web/test.mjs; skipped without avcc, node or
+#                     a browser)
 #   ./run.sh quick    the fast loop: avcc builds of the tests, run
 set -e
 cd "$(dirname "$0")"
@@ -59,6 +62,13 @@ echo "== GPU image tests"
 gcc $STD $USE -g -O1 -fsanitize=undefined -fno-sanitize-recover=undefined -o .work/t_render tests/render.c $LIBS
 .work/t_render
 
+echo "== the GLES3 profile (WebGL 2's) on the desktop context; then without clip control and depth clamp"
+gcc $STD $USE -g -O1 -fsanitize=undefined -fno-sanitize-recover=undefined -DBRAYER_GLES3 -o .work/t_render_es tests/render.c $LIBS
+gcc $STD $USE -O1 -DBRAYER_GLES3 -DBRAYER_GLES3_NOCLIP -o .work/t_render_esnc tests/render.c $LIBS
+.work/t_render_es > .work/t_render_es.log
+.work/t_render_esnc > .work/t_render_esnc.log
+tail -n 1 .work/t_render_es.log .work/t_render_esnc.log
+
 echo "== fuzz corpus, ASan and UBSan"
 clang $STD $USE $SAN -DSTANDALONE -o .work/t_fuzz fuzz/fuzz.c $LIBS
 .work/t_fuzz fuzz/corpus/*
@@ -71,5 +81,12 @@ if command -v avcc >/dev/null; then
     .work/t_core_avcc
     .work/t_render_avcc > /dev/null
     echo "   avcc: tests passed"
+fi
+if command -v avcc >/dev/null && command -v node >/dev/null && { command -v chromium >/dev/null || command -v firefox >/dev/null; }; then
+    echo "== web: wasm32 by avcc, WebGL 2 in headless browsers, against the goldens"
+    AVCC=avcc sh web/build.sh
+    browsers=""
+    for b in chromium firefox; do command -v $b >/dev/null && browsers="$browsers $b"; done
+    NOBENCH=1 node web/test.mjs $browsers
 fi
 echo "all tests passed"

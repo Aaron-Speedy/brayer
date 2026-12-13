@@ -173,7 +173,10 @@ A lean HMI view is `BR_SHADOWS | BR_GRID`. A product viewer is
   and labels, host services, embedding in a window.
 - `docs/performance.md`: budgets, measurements, knobs, how to measure.
 - `docs/backend.md`: OpenGL requirements, threads and state, resources,
-  where another backend goes.
+  WebGL 2 (the wasm build, its imports, what differs), where another
+  backend goes.
+- `web/`: brayer in a browser: `web/brayer-webgl.js` (the page's one
+  script), a demo page, and the browser test.
 - `STATUS.md`: the 1.0 checklist, measurements, limits, what is next.
 - `notes/research.md`: what the best renderers do, and what brayer takes.
 

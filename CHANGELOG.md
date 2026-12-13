@@ -3,6 +3,26 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.5.0 (2026-12-13)
+
+Added (compatible with 1.4; the OpenGL 4.5 path unchanged):
+
+- WebGL 2: the GLES3 profile (`BRAYER_GLES3`; `BRAYER_WEB` for wasm32
+  adds `br_webgl()`, the glproc over 76 imports `br_gl_<Name>`), GLSL ES
+  3.00 variants of every shader, and `web/brayer-webgl.js`, the one script
+  a page needs. Every view feature draws in Chromium and Firefox and
+  matches the native goldens (`web/test.mjs`, in `run.sh`); what differs
+  and why is in `docs/backend.md`.
+- `web/demo.c` and `web/index.html`: hello_cube, the test scenes, a
+  studio and examples/shaders.c in a browser; natively, the same program
+  measures frame times.
+
+Fixed:
+
+- Ambient occlusion wrote 1e6 as the far depth into a half-float target:
+  infinity on some GPUs (SwiftShader), NaN through the blur and bloom, a
+  black picture. Now 6e4.
+
 ## 1.4.0 (2026-12-13)
 
 Added (compatible with 1.3; nothing removed or changed in meaning):

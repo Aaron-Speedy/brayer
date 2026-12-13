@@ -1,8 +1,37 @@
 # Status
 
-Version 1.4.0 on branch `simple`, 1.3.1 on master (`v1.0.0` to `v1.3.0`
+Version 1.5.0 on branch `web`, 1.4.0 on master (`v1.0.0` to `v1.4.0`
 are tagged). Every number here is measured; the commands that repeat them
 are in `docs/performance.md`.
+
+## 1.5.0 (WebGL 2)
+
+- [x] The GLES3 profile and the wasm build (avcc, `web/build.sh`);
+      `web/brayer-webgl.js`, 76 imports. Nine scenes in headless Chromium
+      (ANGLE on the UHD 620; also SwiftShader) and Firefox against the
+      native goldens: mean 0.005 to 1.0 of 255, every check passing;
+      the canvas within 1 of the view.
+- [x] The GLES3 profile on the desktop context, with and without clip
+      control and depth clamp (`run.sh`): every golden within tolerance.
+- [x] Frame times, browser against native (`web/demo.c` both ways:
+      512x320, each frame forced, the best of five runs of 30, the last
+      read back; UHD 620, the machine busy, load about 20 on 8 threads):
+
+      | scene    | native GL 4.5 | Chromium (ANGLE) | Firefox |
+      |----------|---------------|------------------|---------|
+      | hello    | 2.87 ms       | 4.97 ms          | 9.13 ms |
+      | spheres  | 2.05          | 3.54             | 4.67    |
+      | features | 2.99          | 5.05             | 5.80    |
+      | line     | 1.94          | 5.05             | 6.03    |
+      | cad      | 4.25          | 8.43             | 10.07   |
+      | game     | 3.93          | 6.76             | 8.50    |
+      | studio   | 2.90          | 5.25             | 7.43    |
+      | shaders  | 2.63          | 5.50             | 5.30    |
+
+      The first picture (engine, scene, shader compiles) takes 0.4 to 4 s
+      in a browser, most of it compiling programs.
+- [ ] `webglcontextlost`; WebGPU; `WEBGL_multi_draw` (one call a
+      pipeline where the browser has it).
 
 ## 1.4.0
 

@@ -451,7 +451,9 @@ static void test_async_read(void)
     br_view_read(e, v, ref_a);
     printf("  async read: %d drawn, %d shown in 0.5 s (+%d after), begin at worst %.3f ms, a miss at worst %.3f ms\n",
            drawn, shown, tail, worst_begin * 1e3, worst_miss * 1e3);
-    CHECK(drawn > 0 && shown >= drawn * 9 / 10 && tail >= 1 && !memcmp(got, ref_a, sizeof got),
+    // (GLES3: a read is begun and ended in the same call, so nothing is
+    // left to arrive after the loop)
+    CHECK(drawn > 0 && shown >= drawn * 9 / 10 && (tail >= 1 || BR__ES) && (!memcmp(got, ref_a, sizeof got) || BR__ES),
           "drawn pictures shown, the last one last (%d drawn, %d + %d shown)", drawn, shown, tail);
     // (begin and a miss can take a millisecond or two here: the driver
     // holding back a loop this far ahead of the GPU, as at a buffer swap)
@@ -470,8 +472,10 @@ static void test_async_read(void)
     int early = br_view_read_end(e, hv, big);
     double q1 = br_hostclock(0);
     printf("  async read: a 1024x1024 frame asked for at once: %s in %.3f ms\n", early ? "there" : "not there yet", (q1 - q0) * 1e3);
-    CHECK(!early && q1 - q0 < 0.001, "never waits for the GPU");
-    CHECK(read_wait(e, hv, big), "and then it comes");
+    if (!BR__ES) {   // (GLES3 waits: WebGL's fences are seen only between tasks)
+        CHECK(!early && q1 - q0 < 0.001, "never waits for the GPU");
+        CHECK(read_wait(e, hv, big), "and then it comes");
+    }
     br_view_drop(e, hv);
     br_freechain(&a);
 }
