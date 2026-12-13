@@ -99,6 +99,19 @@ static void test_spheres(void)
     br_freechain(&a);
 }
 
+// examples/hello_cube.c's picture (the web test's first, web/test.mjs)
+static void test_hello(void)
+{
+    br_arena a = br_newarena(1 << 24);
+    br_engine *e = mk(&a);
+    scene_hello(e);
+    br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = BR_SHADOWS | BR_SKY | BR_GRID});
+    br_view_set_camera(e, v, &(br_camera){.position = {2.5f, 2, 3}, .target = {0, 0.5f, 0}, .fov = 0.9f}, 0);
+    shoot(e, v, 2.0, px);
+    golden("hello", px, 1.5, 0.005);
+    br_freechain(&a);
+}
+
 static void test_features(void)
 {
     br_arena a = br_newarena(1 << 24);
@@ -864,6 +877,7 @@ int main(int argc, char **argv)
     }
     printf("render on %s\n", br_hostgl_renderer());
     test_png();
+    test_hello();
     test_spheres();
     test_features();
     test_display_colors();

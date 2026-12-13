@@ -6,7 +6,9 @@ layout(location = 0) out vec4 o_color;
 layout(binding = 4) uniform sampler2D br_hdr;
 layout(binding = 5) uniform sampler2D br_bloomtex;
 layout(binding = 6) uniform sampler2D br_mask;
-layout(binding = 7) uniform sampler2DMS br_ms;
+#ifndef BR_ES
+layout(binding = 7) uniform sampler2DMS br_ms;   // (GLES3: resolved before, into br_hdr)
+#endif
 uniform int u_samples;   // >1: read the multisampled picture, tone mapping each sample
 uniform int u_has_bloom;
 uniform int u_has_outline;
@@ -20,6 +22,7 @@ void main()
     // display color (unlit things, lines, the background), shown as given
     vec3 c;
     float lit = 0.0;
+#ifndef BR_ES
     if (u_samples > 1) {
         // the resolve after tone mapping: edges between bright and dark
         // average as they will be seen, not as light
@@ -32,7 +35,9 @@ void main()
         }
         c /= float(u_samples);
         lit /= float(u_samples);
-    } else {
+    } else
+#endif
+    {
         vec4 h = textureLod(br_hdr, v_uv, 0.0);
         c = mix(h.rgb, br_tonemap(mix(h.rgb, bl, bw)), clamp(h.a, 0.0, 1.0));
         lit = clamp(h.a, 0.0, 1.0);

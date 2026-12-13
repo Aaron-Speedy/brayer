@@ -1,11 +1,37 @@
 // Meshes: every draw of a pipeline in one multi-draw; a_slot (per
 // instance, offset by each command's base instance) names the node.
+#ifdef BR_ES
+// GLSL ES 3.00: no vertex layout. Each vertex is two texels of
+// br_vertices (position, normal; tangent, uv, color), read by its index
+// (gl_VertexID; indices are absolute); the node slot from the draw's root.
+layout(binding = 19) uniform highp usampler2D br_vertices;
+vec3 a_pos;
+vec4 a_nrm, a_tan, a_col;
+vec2 a_uv;
+uint a_slot;
+vec4 br_snorm1010102(uint v)
+{
+    ivec4 c = ivec4(int(v << 22) >> 22, int(v << 12) >> 22, int(v << 2) >> 22, int(v) >> 30);
+    return max(vec4(c) / vec4(511.0, 511.0, 511.0, 1.0), -1.0);
+}
+void br_fetch()
+{
+    uvec4 t0 = br_texel(br_vertices, gl_VertexID * 2), t1 = br_texel(br_vertices, gl_VertexID * 2 + 1);
+    a_pos = uintBitsToFloat(t0.xyz);
+    a_nrm = br_snorm1010102(t0.w);
+    a_tan = br_snorm1010102(t1.x);
+    a_uv = uintBitsToFloat(t1.yz);
+    a_col = vec4(uvec4(t1.w, t1.w >> 8, t1.w >> 16, t1.w >> 24) & 255u) / 255.0;
+    a_slot = br_slot_at(u_root + gl_InstanceID);
+}
+#else
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec4 a_nrm;
 layout(location = 2) in vec4 a_tan;
 layout(location = 3) in vec2 a_uv;
 layout(location = 4) in vec4 a_col;
 layout(location = 5) in uint a_slot;
+#endif
 
 // identical depth from every program that draws these vertices (the
 // prepass and the main pass test depth for equality)
@@ -29,10 +55,14 @@ uint br_slot;
 
 void main()
 {
-    BrInst I = br_inst[a_slot];
+#ifdef BR_ES
+    br_fetch();
+#endif
+    BrInst I = br_inst_at(a_slot);
+    BrMat M0 = br_mat_at(I.m.x);
     br_slot = a_slot;
-    br_params[0] = br_mats[I.m.x].params[0];
-    br_params[1] = br_mats[I.m.x].params[1];
+    br_params[0] = M0.params[0];
+    br_params[1] = M0.params[1];
     vec4 p = vec4(a_pos, 1.0);
     vec3 w = vec3(dot(I.r0, p), dot(I.r1, p), dot(I.r2, p));
     mat3 M = mat3(I.r0.x, I.r1.x, I.r2.x, I.r0.y, I.r1.y, I.r2.y, I.r0.z, I.r1.z, I.r2.z);

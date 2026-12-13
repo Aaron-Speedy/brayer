@@ -184,9 +184,9 @@ vec3 br_shade(br_surf s, float ao_screen)
     q.x = clamp(int(gl_FragCoord.x / u_cluster2.y), 0, int(u_cluster.x) - 1);
     q.y = clamp(int(gl_FragCoord.y / u_cluster2.z), 0, int(u_cluster.y) - 1);
     q.z = clamp(int(log(max(vz, 1e-4)) * u_cluster.w + u_cluster2.w), 0, int(u_cluster.z) - 1);
-    uvec2 cl = br_clusters[(q.z * int(u_cluster.y) + q.y) * int(u_cluster.x) + q.x];
+    uvec2 cl = br_cluster_at((q.z * int(u_cluster.y) + q.y) * int(u_cluster.x) + q.x);
     for (uint i = 0u; i < cl.y; i++) {
-        BrLight L = br_lights[br_lidx[cl.x + i]];
+        BrLight L = br_light_at(br_lidx_at(cl.x + i));
         vec3 d = L.pos.xyz - s.world;
         float d2 = max(dot(d, d), 1e-4);
         float f = d2 * L.pos.w;
@@ -247,8 +247,8 @@ vec3 br_apply_fog(vec3 c, vec3 world)
 
 void main()
 {
-    BrInst I = br_inst[v_slot];
-    BrMat M = br_mats[I.m.x];
+    BrInst I = br_inst_at(v_slot);
+    BrMat M = br_mat_at(I.m.x);
     br_slot = v_slot;
     br_params[0] = M.params[0];
     br_params[1] = M.params[1];

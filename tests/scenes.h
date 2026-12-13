@@ -257,3 +257,16 @@ static inline void scene_spheres(br_engine *e, uint32_t rgb)
         for (int r = 0; r < 7; r++)
             br_node_make(e, &(br_nodedesc){.mesh = s, .mat = sc_mat(e, rgb, (float)m, r ? (float)r / 6.0f : 0.01f), .position = {(float)r - 3, 0.5f - (float)m, 0}});
 }
+
+// examples/hello_cube.c's scene: an orange cube turning on a sky-lit
+// ground, a sun casting its shadow.
+static inline br_node scene_hello(br_engine *e)
+{
+    br_node cube = br_node_make(e, &(br_nodedesc){.mesh = br_box(e, (br_v3){1, 1, 1}),
+                                                   .mat = br_mat_make(e, &(br_matdesc){.color = br_rgb(0xe8853a), .roughness = 0.4f}),
+                                                   .position = {0, 0.5f, 0}});
+    br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.4f, -1, -0.3f}, .color = {1, 1, 1}, .intensity = 3, .shadows = 1});
+    br_env_set(e, &(br_envdesc){.kind = BR_ENV_SKY});
+    br_move(e, cube, BR_ROT, &(br_motion){.kind = BR_RATE, .rate = {0, 0.314f, 0}});
+    return cube;
+}

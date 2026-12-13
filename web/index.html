@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>brayer on the web</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ccc; font: 14px system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #info { position: fixed; left: 8px; bottom: 8px; }
+  nav { position: fixed; left: 8px; top: 8px; }
+  nav a { color: #ccc; margin-right: 10px; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<nav>
+  <a href="?scene=0">hello</a><a href="?scene=1">spheres</a><a href="?scene=2">features</a><a href="?scene=3">refined</a>
+  <a href="?scene=4">line</a><a href="?scene=5">cad</a><a href="?scene=6">game</a>
+</nav>
+<div id="info"></div>
+<script src="brayer-webgl.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

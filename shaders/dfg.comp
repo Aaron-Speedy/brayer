@@ -1,8 +1,12 @@
 // The DFG table: for each (NoV, perceptual roughness), the directional
 // albedo of the specular lobe split as f0 * x + y (Karis' split sum),
 // with height-correlated Smith visibility as the shading uses.
+#ifdef BR_ES
+layout(location = 0) out vec4 o_color;   // GLSL ES 3.00: drawn over the 64x64 target
+#else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(rg16f, binding = 0) uniform writeonly image2D br_out;
+#endif
 
 vec2 br_hammersley(uint i, uint n)
 {
@@ -15,10 +19,8 @@ vec2 br_hammersley(uint i, uint n)
     return vec2(float(i) / float(n), float(b) * 2.3283064365386963e-10);
 }
 
-void main()
+vec4 br_dfg(ivec2 g)
 {
-    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
-    if (g.x >= 64 || g.y >= 64) return;
     float NoV = (float(g.x) + 0.5) / 64.0, pr = (float(g.y) + 0.5) / 64.0;
     pr = max(pr, 0.045);
     float a = pr * pr;
@@ -38,5 +40,16 @@ void main()
         A += (1.0 - fc) * v;
         B += fc * v;
     }
-    imageStore(br_out, g, vec4(A / float(NS), B / float(NS), 0.0, 0.0));
+    return vec4(A / float(NS), B / float(NS), 0.0, 0.0);
+}
+
+void main()
+{
+#ifdef BR_ES
+    o_color = br_dfg(ivec2(gl_FragCoord.xy));
+#else
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (g.x >= 64 || g.y >= 64) return;
+    imageStore(br_out, g, br_dfg(g));
+#endif
 }

@@ -28,6 +28,7 @@ layout(std140, binding = 0) uniform BrFrame {
     vec4 u_bloom;        // strength, -, -, -
     vec4 u_grade;        // saturation, contrast, vignette, any grading (0 or 1)
     vec4 u_gain;         // white balance multipliers
+    vec4 u_es;           // GLES3 profile: texel offsets of the light indices, lights, materials, node slots
 };
 
 struct BrInst { vec4 r0, r1, r2; uvec4 m; };            // m: mat, flags, tint
@@ -37,12 +38,85 @@ struct BrMat {
     vec4 params[2];
 };
 struct BrLight { vec4 pos, color, dir, spot, shadow; };   // shadow: first tile, -, -, on
+#ifdef BR_ES
+// GLSL ES 3.00 (WebGL 2) has no storage buffers: the same records are
+// texels of two unsigned integer textures, 2048 texels a row. br_scene:
+// the instances (4 texels each), then the materials (8, from u_es.z);
+// br_framedata, written every frame: the clusters (two to a texel), the
+// lights (5 texels each, from u_es.y), the light indices (four to a
+// texel, from u_es.x). The shadow matrices are a uniform block.
+layout(binding = 16) uniform highp usampler2D br_scene;
+layout(binding = 17) uniform highp usampler2D br_framedata;
+layout(std140, binding = 1) uniform BrShadowMats { mat4 br_shadowmats[16]; };   // per atlas tile
+uvec4 br_texel(highp usampler2D s, int i) { return texelFetch(s, ivec2(i & 2047, i >> 11), 0); }
+BrInst br_inst_at(uint i)
+{
+    int b = int(i) * 4;
+    BrInst r;
+    r.r0 = uintBitsToFloat(br_texel(br_scene, b));
+    r.r1 = uintBitsToFloat(br_texel(br_scene, b + 1));
+    r.r2 = uintBitsToFloat(br_texel(br_scene, b + 2));
+    r.m = br_texel(br_scene, b + 3);
+    return r;
+}
+BrMat br_mat_at(uint i)
+{
+    int b = int(u_es.z) + int(i) * 8;
+    BrMat r;
+    r.color = uintBitsToFloat(br_texel(br_scene, b));
+    r.emissive = uintBitsToFloat(br_texel(br_scene, b + 1));
+    r.pbr = uintBitsToFloat(br_texel(br_scene, b + 2));
+    r.misc = uintBitsToFloat(br_texel(br_scene, b + 3));
+    r.tex = br_texel(br_scene, b + 4);
+    r.tex2 = br_texel(br_scene, b + 5);
+    r.params[0] = uintBitsToFloat(br_texel(br_scene, b + 6));
+    r.params[1] = uintBitsToFloat(br_texel(br_scene, b + 7));
+    return r;
+}
+BrLight br_light_at(uint i)
+{
+    int b = int(u_es.y) + int(i) * 5;
+    BrLight r;
+    r.pos = uintBitsToFloat(br_texel(br_framedata, b));
+    r.color = uintBitsToFloat(br_texel(br_framedata, b + 1));
+    r.dir = uintBitsToFloat(br_texel(br_framedata, b + 2));
+    r.spot = uintBitsToFloat(br_texel(br_framedata, b + 3));
+    r.shadow = uintBitsToFloat(br_texel(br_framedata, b + 4));
+    return r;
+}
+uvec2 br_cluster_at(int i)
+{
+    uvec4 t = br_texel(br_framedata, i >> 1);
+    return (i & 1) == 0 ? t.xy : t.zw;
+}
+// the node slot of a draw's instance: the draw's root (its first slot)
+// plus the instance, four slots a texel
+uniform int u_root;
+uint br_slot_at(int k)
+{
+    uvec4 t = br_texel(br_framedata, int(u_es.w) + (k >> 2));
+    int c = k & 3;
+    return c == 0 ? t.x : c == 1 ? t.y : c == 2 ? t.z : t.w;
+}
+uint br_lidx_at(uint i)
+{
+    uvec4 t = br_texel(br_framedata, int(u_es.x) + int(i >> 2u));
+    uint k = i & 3u;
+    return k == 0u ? t.x : k == 1u ? t.y : k == 2u ? t.z : t.w;
+}
+#else
 layout(std430, binding = 1) readonly buffer BrInsts { BrInst br_inst[]; };
 layout(std430, binding = 2) readonly buffer BrMats { BrMat br_mats[]; };
 layout(std430, binding = 3) readonly buffer BrLights { BrLight br_lights[]; };
 layout(std430, binding = 4) readonly buffer BrClusters { uvec2 br_clusters[]; };
 layout(std430, binding = 5) readonly buffer BrLidx { uint br_lidx[]; };
 layout(std430, binding = 8) readonly buffer BrShadowMats { mat4 br_shadowmats[]; };   // per atlas tile
+#define br_inst_at(i) br_inst[i]
+#define br_mat_at(i) br_mats[i]
+#define br_light_at(i) br_lights[i]
+#define br_cluster_at(i) br_clusters[i]
+#define br_lidx_at(i) br_lidx[i]
+#endif
 
 const float BR_PI = 3.14159265358979;
 
