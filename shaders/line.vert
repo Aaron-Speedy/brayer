@@ -33,7 +33,7 @@ vec4 br_vcol(uint c)
 void main()
 {
 #ifdef BR_ES
-    uint a_slot = br_slot_at(u_root + gl_InstanceID);
+    uint a_slot = br_slot_at(BR_ROOT + gl_InstanceID);
 #endif
     uint seg = uint(gl_VertexID) / 6u, k = uint(gl_VertexID) % 6u;
     uint ka = seg * 2u, kb = seg * 2u + 1u;

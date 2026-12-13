@@ -19,24 +19,42 @@
 // program and vertex array bound before are bound again after. GL names
 // are small integers, indexes into one table of WebGL objects.
 //
-// Needs EXT_color_buffer_float (floating-point pictures; about 98% of
-// WebGL 2 browsers): without it brayer is told the context is too old and
-// draws nothing (its BR_D_GL diagnostic says why). Uses when present:
-// EXT_clip_control (else brayer maps depth in its vertex shaders),
-// EXT_depth_clamp (shadow casters before a cascade's near plane), and
-// EXT_texture_filter_anisotropic.
+// options (optional): { debug, without } — debug as below; without: names
+// of extensions to act as if absent (to test the fallbacks). A function
+// alone is taken as debug.
+//
+// Needs EXT_color_buffer_float or EXT_color_buffer_half_float (pictures in
+// 16-bit floats; 99.97% of WebGL 2 browsers, web3dsurvey.com, Dec 2026):
+// without both, brayer is told the context is too old and draws nothing
+// (its BR_D_GL diagnostic says why). Uses when present: EXT_clip_control
+// (else brayer maps depth in its vertex shaders), EXT_depth_clamp (else
+// shadow casters before a cascade's near plane are flattened onto it),
+// WEBGL_multi_draw (else a draw call a command), KHR_parallel_shader_compile
+// (else br_view_warm's programs are waited for), EXT_texture_filter_anisotropic.
+// A lost context is handled: see the listeners below.
 'use strict';
 (function () {
-function brayerWebGL(gl, memory, debug) {
-  const ext = {
-    float: gl.getExtension('EXT_color_buffer_float'),
-    clip: gl.getExtension('EXT_clip_control'),
-    clamp: gl.getExtension('EXT_depth_clamp'),
-    aniso: gl.getExtension('EXT_texture_filter_anisotropic'),
+function brayerWebGL(gl, memory, options) {
+  const opt = typeof options === 'function' ? { debug: options } : options || {};
+  const debug = opt.debug, without = new Set(opt.without || []);
+  const get = n => (without.has(n) ? null : gl.getExtension(n));
+  // the extensions (asked again for a restored context, whose old
+  // extension objects are dead); half-float pictures where float ones are
+  // not renderable (brayer renders to 16-bit floats only)
+  let ext, maxAniso, EDIT;
+  const exts = () => {
+    ext = {
+      float: get('EXT_color_buffer_float') || get('EXT_color_buffer_half_float'),
+      clip: get('EXT_clip_control'),
+      clamp: get('EXT_depth_clamp'),
+      aniso: get('EXT_texture_filter_anisotropic'),
+      multi: get('WEBGL_multi_draw'),
+      parallel: get('KHR_parallel_shader_compile'),
+    };
+    maxAniso = ext.aniso ? gl.getParameter(ext.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
+    EDIT = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1;   // the unit edits bind on
   };
-  gl.getExtension('OES_texture_float_linear');
-  const maxAniso = ext.aniso ? gl.getParameter(ext.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
-  const EDIT = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1;   // the unit edits bind on
+  exts();
   const T2D = 0x0DE1, TARR = 0x8C1A, T3D = 0x806F, TCUBE = 0x8513, FACE0 = 0x8515;
   const FB = 0x8D40, READ = 0x8CA8, DRAW = 0x8CA9, COPY_READ = 0x8F36, COPY_WRITE = 0x8F37;
 
@@ -75,6 +93,21 @@ function brayerWebGL(gl, memory, debug) {
   const pixels = (p, type) => { if (!p) return null; heap(); return new (kinds[type] || Uint8Array)(buf, p); };
   let copyfb = null;   // CopyImageSubData's pair
 
+  // A lost context: the browser restores it only if the loss is
+  // prevented; restored, every old name is dead (brayer forgets them in
+  // br_gpu_lost and makes new ones in br_gpu_restore). These listeners
+  // come first, so the page's own (which call those two) see a clean table.
+  const canvas = gl.canvas;
+  if (canvas && canvas.addEventListener) {
+    canvas.addEventListener('webglcontextlost', ev => ev.preventDefault());
+    canvas.addEventListener('webglcontextrestored', () => {
+      names.length = 1;
+      prog = vao = readfb = drawfb = err = 0;
+      copyfb = null;
+      exts();
+    });
+  }
+
   const env = {
     br_gl_GetError: () => { const e = err || gl.getError(); err = 0; return e; },
     br_gl_GetIntegerv: (pname, p) => {
@@ -106,6 +139,17 @@ function brayerWebGL(gl, memory, debug) {
     br_gl_DrawArrays: (m, first, n) => gl.drawArrays(m, first, n),
     br_gl_DrawArraysInstanced: (m, first, n, k) => gl.drawArraysInstanced(m, first, n, k),
     br_gl_DrawElementsInstanced: (m, n, type, off, k) => gl.drawElementsInstanced(m, n, type, off, k),
+    // WEBGL_multi_draw (without it: INVALID_OPERATION, and brayer draws a call a command)
+    br_gl_MultiDrawElementsInstanced: (m, counts, type, offs, insts, n) => {
+      if (!ext.multi) { err = err || 0x0502; return; }
+      heap();
+      ext.multi.multiDrawElementsInstancedWEBGL(m, i32, counts >> 2, type, i32, offs >> 2, i32, insts >> 2, n);
+    },
+    br_gl_MultiDrawArraysInstanced: (m, firsts, counts, insts, n) => {
+      if (!ext.multi) { err = err || 0x0502; return; }
+      heap();
+      ext.multi.multiDrawArraysInstancedWEBGL(m, i32, firsts >> 2, i32, counts >> 2, i32, insts >> 2, n);
+    },
 
     // buffers: edited on the copy-write target, which takes index buffers too
     br_gl_CreateBuffers: (n, p) => gen(n, p, () => gl.createBuffer()),
@@ -247,6 +291,7 @@ function brayerWebGL(gl, memory, debug) {
     br_gl_AttachShader: (p, s) => gl.attachShader(obj(p), obj(s)),
     br_gl_LinkProgram: p => gl.linkProgram(obj(p)),
     br_gl_GetProgramiv: (p, pname, out) => {
+      if (pname === 0x91B1 && !ext.parallel) return putint(out, 1);   // COMPLETION_STATUS: without the extension, done (asking waits)
       if (pname === 0x8B84) { const l = gl.getProgramInfoLog(obj(p)) || ''; return putint(out, l.length ? l.length + 1 : 0); }
       putint(out, +gl.getProgramParameter(obj(p), pname));
     },

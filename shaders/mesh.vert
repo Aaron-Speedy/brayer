@@ -22,7 +22,7 @@ void br_fetch()
     a_tan = br_snorm1010102(t1.x);
     a_uv = uintBitsToFloat(t1.yz);
     a_col = vec4(uvec4(t1.w, t1.w >> 8, t1.w >> 16, t1.w >> 24) & 255u) / 255.0;
-    a_slot = br_slot_at(u_root + gl_InstanceID);
+    a_slot = br_slot_at(BR_ROOT + gl_InstanceID);
 }
 #else
 layout(location = 0) in vec3 a_pos;

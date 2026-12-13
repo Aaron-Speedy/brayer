@@ -98,6 +98,14 @@ uint br_slot_at(int k)
     int c = k & 3;
     return c == 0 ? t.x : c == 1 ? t.y : c == 2 ? t.z : t.w;
 }
+// a draw's root: u_root, or with multi-draw (WEBGL_multi_draw: the
+// vertex shaders of BR_MULTIDRAW) entry gl_DrawID of the batch's table of
+// roots, which follows the slots (u_root is where the batch's entries begin)
+#ifdef BR_MULTIDRAW
+#define BR_ROOT int(br_slot_at(u_root + gl_DrawID))
+#else
+#define BR_ROOT u_root
+#endif
 uint br_lidx_at(uint i)
 {
     uvec4 t = br_texel(br_framedata, int(u_es.x) + int(i >> 2u));

@@ -1,7 +1,7 @@
 // demo.c: brayer in a browser (wasm32, WebGL 2): hello_cube and the test
 // scenes of tests/render.c, drawn as the native tests draw them, for
 // web/test.mjs to compare with tests/golden; also the module behind
-// web/index.html, which shows each one in a canvas. Built natively (gcc),
+// web/test.html, which shows each one in a canvas. Built natively (gcc),
 // it is the same program on OpenGL 4.5, to measure against:
 //   sh web/build.sh                          the wasm (avcc)
 //   cc -O2 web/demo.c -lm -ldl -lpthread     native: demo [frames] prints
@@ -26,7 +26,8 @@
 #include "../brayer.h"
 #include "../tests/scenes.h"
 
-enum { S_HELLO, S_SPHERES, S_FEATURES, S_REFINED, S_LINE, S_CAD, S_GAME, S_STUDIO, S_SHADERS, S_N };
+enum { S_HELLO, S_SPHERES, S_FEATURES, S_REFINED, S_LINE, S_CAD, S_GAME, S_STUDIO, S_SHADERS, S_N,
+       S_PARTS = S_N };   // (parts: for measuring draw calls; no golden)
 
 #ifdef __wasm__
 // memory: the engine's arena grows by memory.grow (never freed: one
@@ -44,8 +45,11 @@ void *malloc(size_t n)
 }
 void free(void *p) { (void)p; }
 void br_log(char const *s, int32_t n);   // the page's console
+double br_clock(void);                     // the page's clock (performance.now, seconds)
+static double clock_fn(void *ctx) { (void)ctx; return br_clock(); }
 #else
 static void br_log(char const *s, int32_t n) { fprintf(stderr, "%.*s\n", (int)n, s); }
+static double clock_fn(void *ctx) { return br_hostclock(ctx); }
 #endif
 
 static void *grow(void *ctx, ptrdiff_t *size)
@@ -114,6 +118,7 @@ EXPORT(demo_start) int32_t demo_start(int32_t which, int32_t w, int32_t h, int32
     e = br_new(&arena, &(br_desc){.max_nodes = 60000, .vertex_bytes = 24 << 20, .index_bytes = 16 << 20},
                &(br_host){.glproc = glproc(), .diag = diag});
     if (!e) return 0;
+    br_clock_set(e, clock_fn, 0);
     switch (which) {
     case S_HELLO:   // examples/hello_cube.c
         scene_hello(e);
@@ -176,6 +181,21 @@ EXPORT(demo_start) int32_t demo_start(int32_t which, int32_t w, int32_t h, int32
         view((br_viewdesc){.features = BR_SHADOWS | BR_AO | BR_SKY | BR_BLOOM},
              (br_camera){.position = {0.1f, 2.4f, 5.0f}, .target = {0, 0.45f, -0.2f}});
         break;
+    case S_PARTS: {   // a CAD export as it often is: 2,000 parts, each a mesh of its own (no instancing)
+        br_mat m[4] = {sc_mat(e, 0xb8bec6, 1, 0.3f), sc_mat(e, 0x2f6fb0, 0, 0.45f), sc_mat(e, 0xd94f30, 0, 0.4f),
+                       sc_mat(e, 0x3c3f44, 0, 0.7f)};
+        for (int i = 0; i < 2000; i++) {
+            float x = (float)(i % 20) * 0.5f, y = (float)((i / 20) % 10) * 0.5f, z = (float)(i / 200) * 0.5f;
+            br_mesh mesh = i % 2 ? br_cylinder(e, 0.1f + 0.0001f * (float)i, 0.3f, 8 + i % 7)
+                                 : br_box(e, (br_v3){0.3f, 0.2f + 0.0001f * (float)i, 0.25f});
+            br_node_make(e, &(br_nodedesc){.mesh = mesh, .mat = m[i % 4], .position = {x, y, z}});
+        }
+        br_light_make(e, &(br_lightdesc){.kind = BR_SUN, .direction = {-0.5f, -1, -0.3f}, .intensity = 2.5f, .shadows = 1});
+        view((br_viewdesc){.features = BR_SHADOWS | BR_SKY},
+             br_frame_box((br_camera){.position = {9, 7, 12}, .target = {3, 2, 3}}, (br_v3){0, 0, 0}, (br_v3){10, 5, 5},
+                          (float)w / (float)h));
+        break;
+    }
     default:
         return 0;
     }
@@ -190,8 +210,25 @@ EXPORT(demo_frame) int32_t demo_frame(double t)
 
 EXPORT(demo_wake) double demo_wake(void) { return br_wake(e); }
 
+// every program the first picture needs begun; 1 when all are built
+EXPORT(demo_warm) int32_t demo_warm(void) { return br_view_warm(e, v); }
+
+// the context lost, and restored (1 when the engine draws again)
+EXPORT(demo_lost) void demo_lost(void) { br_gpu_lost(e); }
+EXPORT(demo_restore) int32_t demo_restore(void) { return br_gpu_restore(e); }
+
+// a frame drawn without an update; whether the engine has a GPU
+EXPORT(demo_draw) int32_t demo_draw(void) { return br_draw(e, v); }
+EXPORT(demo_gpu) int32_t demo_gpu(void) { return e && e->gl; }
+
+// the last frame's draw calls and commands
+EXPORT(demo_calls) int32_t demo_calls(void) { return br_view_stats(e, v).calls; }
+EXPORT(demo_commands) int32_t demo_commands(void) { return br_view_stats(e, v).commands; }
+// the last frame's CPU time in br_draw's submission (uploads and GL calls), ms
+EXPORT(demo_submit_ms) double demo_submit_ms(void) { return br_view_stats(e, v).cpu_submit_ms; }
+
 // The test picture: at the moment tests/render.c takes it.
-static double const shot_at[S_N] = {2.0, 0, 0.5, 1, 1.7, 0, 2.0, 0, 0.3};
+static double const shot_at[S_N + 1] = {2.0, 0, 0.5, 1, 1.7, 0, 2.0, 0, 0.3, 0};
 EXPORT(demo_shot) uint8_t *demo_shot(void)
 {
     if (scene == S_REFINED)

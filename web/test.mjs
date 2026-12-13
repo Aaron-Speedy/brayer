@@ -1,5 +1,5 @@
 // test.mjs: brayer in browsers. Serves web/ on 127.0.0.1, opens
-// index.html?test in headless Chromium and Firefox, takes each scene's
+// test.html?test in headless Chromium and Firefox, takes each scene's
 // picture (web/demo.c, drawn through WebGL 2) and compares it with the
 // native golden (tests/golden/NAME.png: the mean absolute difference per
 // channel and the share of pixels off by more than 24, as tests/render.c
@@ -62,7 +62,7 @@ function png(w, h, px) {
 }
 
 function compare(browser, name, px) {
-  const g = unpng(readFileSync(path.join(root, 'tests/golden', name + '.png')));
+  const g = unpng(readFileSync(path.join(root, 'tests/golden', name.replace(/~.*/, '') + '.png')));
   writeFileSync(path.join(work, `${browser}-${name}.png`), png(W, H, px));
   const diff = Buffer.alloc(W * H * 4);
   let sum = 0, off = 0;
@@ -82,7 +82,7 @@ function compare(browser, name, px) {
 
 // ---- the server: web/'s files; the page's pictures and its report
 let current = null;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary' };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   if (req.method === 'POST') {
@@ -91,6 +91,7 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       const body = Buffer.concat(parts);
       if (u.pathname === '/shot') current.shots[u.searchParams.get('name')] = body;
+      if (u.pathname === '/gallery') current.gallery.push(JSON.parse(body.toString()));
       if (u.pathname === '/done') current.done(JSON.parse(body.toString()));
       res.end();
     });
@@ -104,9 +105,9 @@ const server = http.createServer((req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${server.address().port}/index.html?test${process.env.DEBUG ? '&debug' : ''}${process.env.SCENES ? '&scenes=' + process.env.SCENES : ''}${process.env.NOBENCH ? '&nobench' : ''}`;
+const url = `http://127.0.0.1:${server.address().port}/test.html?test${process.env.DEBUG ? '&debug' : ''}${process.env.SCENES ? '&scenes=' + process.env.SCENES : ''}${process.env.NOBENCH ? '&nobench' : ''}${process.env.WITHOUT ? '&without=' + process.env.WITHOUT : ''}${process.env.QUERY ? '&' + process.env.QUERY : ''}`;
 
-function launch(browser) {
+function launch(browser, url) {
   const prof = path.join(work, 'profile-' + browser);
   rmSync(prof, { recursive: true, force: true });
   mkdirSync(prof, { recursive: true });
@@ -126,10 +127,24 @@ function launch(browser) {
 }
 
 const browsers = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'firefox'];
+if (process.env.BENCH) {   // the draw-call cost, multi-draw on and off (no checks)
+  for (const b of browsers) {
+    const r = await new Promise(resolve => {
+      current = { shots: {}, done: resolve, gallery: [] };
+      current.proc = launch(b, url.replace('?test', '?bench'));
+      setTimeout(() => resolve({ error: 'no report' }), 300e3);
+    });
+    try { process.kill(-current.proc.pid, 'SIGKILL'); } catch {}
+    for (const p of r.parts || []) console.log(`${b}: 2,000 parts, multi-draw ${p.multi ? 'on ' : 'off'}: ${p.ms.toFixed(2)} ms a frame (read back each), submitting ${p.sub.toFixed(2)} ms, ${p.calls} calls for ${p.commands} commands`);
+    if (r.error) console.log(`${b}: ${r.error}`);
+  }
+  server.close();
+  process.exit(0);
+}
 for (const b of browsers) {
   const report = await new Promise(resolve => {
-    current = { shots: {}, done: resolve };
-    const p = launch(b);
+    current = { shots: {}, done: resolve, gallery: [] };
+    const p = launch(b, url);
     current.proc = p;
     p.on('error', e => resolve({ error: `${b}: ${e.message}` }));
     const secs = +(process.env.TIMEOUT || 180);
@@ -141,13 +156,53 @@ for (const b of browsers) {
   for (const s of report.scenes) {
     const px = current.shots[s.name];
     const d = px && px.length === W * H * 4 ? compare(b, s.name, px) : (ok(false, `${b} ${s.name}: no picture`), { mean: NaN, share: NaN });
-    console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms == null ? "" : s.ms.toFixed(2) + " ms a frame, "}first picture ${s.first.toFixed(0)} ms`);
+    console.log(`  ${s.name.padEnd(9)} mean ${d.mean.toFixed(3)}, off ${(d.share * 100).toFixed(4)}%   ${s.ms == null ? "" : s.ms.toFixed(2) + " ms a frame, "}first picture ${s.first.toFixed(0)} ms, ${s.calls} calls for ${s.commands} commands`);
+  }
+  // the variants: multi-draw off, the bare context, no float pictures, a lost context
+  for (const v of report.variants || []) {
+    if (v.kind === 'nomulti') {
+      ok(v.worst === 0, `${b} ${v.name}: multi-draw on and off differ by ${v.worst}`);
+      console.log(`  ${v.name.padEnd(9)} without WEBGL_multi_draw: ${v.calls} calls, worst difference ${v.worst}`);
+    } else if (v.kind === 'bare') {
+      const px = current.shots[v.name + '~bare'];
+      const d = px ? compare(b, v.name + '~bare', px) : (ok(false, `${b} ${v.name}: no picture on the bare context`), { mean: NaN });
+      console.log(`  ${v.name.padEnd(9)} bare (no clip control, depth clamp, multi-draw or parallel compiles): mean ${d.mean.toFixed(3)}`);
+    } else if (v.kind === 'half') {
+      if (v.half) {
+        const px = current.shots['features~half'];
+        const d = px ? compare(b, 'features~half', px) : (ok(false, `${b}: no picture with half-float targets`), { mean: NaN });
+        console.log(`  features  half-float targets (no EXT_color_buffer_float): mean ${d.mean.toFixed(3)}`);
+      } else {
+        ok(!v.ok && v.said.some(l => /color buffer float/.test(l)), `${b}: without float targets the failure is not stated`);
+        console.log(`  features  no float or half-float targets: stated, "${v.said[0]}"`);
+      }
+    } else if (v.kind === 'lost') {
+      ok(v.back === 1 && v.drewLost === 0 && v.worst === 0, `${b} ${v.name}: lost context: restored ${v.back}, drew while lost ${v.drewLost}, worst ${v.worst}`);
+      console.log(`  ${v.name.padEnd(9)} context lost and restored: worst difference ${v.worst}`);
+    }
   }
   const want = process.env.SCENES ? process.env.SCENES.split(',').length : 9;
   ok(report.scenes.length === want, `${b}: ${report.scenes.length} of ${want} scenes`);
   ok(report.canvas_worst <= 1, `${b}: the canvas differs from the view's picture by ${report.canvas_worst}`);
   console.log(`  canvas (to_framebuffer) against the view: worst ${report.canvas_worst} of 255`);
   ok(report.logs.length === 0, `${b}: brayer's diagnostics: ${report.logs.join(' | ')}`);
+  // the gallery (index.html): each scene starts, draws and moves, its
+  // model's pictures arrive, and brayer says nothing
+  if (process.env.SCENES) continue;
+  const gal = await new Promise(resolve => {
+    current = { shots: {}, done: resolve, gallery: [] };
+    const p = launch(b, url.replace(/test\.html\?test.*/, 'index.html?scene=0&report&turn'));
+    current.proc = p;
+    p.on('error', e => resolve({ error: e.message }));
+    setTimeout(() => resolve({ error: 'gallery: no report in time' }), (+(process.env.TIMEOUT || 180)) * 1000);
+  });
+  try { process.kill(-current.proc.pid, 'SIGKILL'); } catch {}
+  ok(!gal.error, `${b}: ${gal.error}`);
+  for (const g of current.gallery) {
+    ok(!g.error && g.ready && g.frames >= 10 && g.logs.length === 0, `${b} gallery ${g.name}: ${g.error || ''} ready ${g.ready}, ${g.frames} frames, ${g.logs.join(' | ')}`);
+    console.log(`  gallery: ${g.name.padEnd(14)} first picture ${(g.first / 1000).toFixed(2)} s at ${g.tier}${g.error ? ', ' + g.error : ''}`);
+  }
+  ok(current.gallery.length === 5, `${b}: gallery: ${current.gallery.length} of 5 scenes`);
 }
 server.close();
 console.log(`web: ${checks} checks, ${fails} failed`);

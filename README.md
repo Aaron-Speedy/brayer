@@ -176,7 +176,8 @@ A lean HMI view is `BR_SHADOWS | BR_GRID`. A product viewer is
   WebGL 2 (the wasm build, its imports, what differs), where another
   backend goes.
 - `web/`: brayer in a browser: `web/brayer-webgl.js` (the page's one
-  script), a demo page, and the browser test.
+  script), a gallery (`web/index.html`), the test scenes' page and the
+  browser test.
 - `STATUS.md`: the 1.0 checklist, measurements, limits, what is next.
 - `notes/research.md`: what the best renderers do, and what brayer takes.
 

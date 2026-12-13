@@ -2,23 +2,44 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>brayer on the web</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>brayer: 3D in the browser</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; color: #ccc; font: 14px system-ui, sans-serif; }
-  canvas { display: block; width: 100%; height: 100%; }
-  #info { position: fixed; left: 8px; bottom: 8px; }
-  nav { position: fixed; left: 8px; top: 8px; }
-  nav a { color: #ccc; margin-right: 10px; }
+  html, body { margin: 0; height: 100%; background: #0e0f11; color: #d8dade; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+  header { position: fixed; left: 0; right: 0; top: 0; padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 6px 14px;
+           align-items: center; background: linear-gradient(#0e0f11d0, #0e0f1100); pointer-events: none; }
+  header > * { pointer-events: auto; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 8px 0 0; letter-spacing: 0.02em; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; }
+  nav a { color: #c6c9ce; text-decoration: none; padding: 4px 10px; border-radius: 14px; background: #ffffff14; }
+  nav a.on { background: #e8b923; color: #15161a; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); font-size: 12px;
+           background: linear-gradient(#0e0f1100, #0e0f11d8); pointer-events: none; display: grid; gap: 2px; }
+  footer label, footer select { pointer-events: auto; }
+  select { background: #24262b; color: #d8dade; border: 1px solid #3a3d44; border-radius: 6px; padding: 2px 4px; font: inherit; }
+  #hint { color: #9ea2a9; }
+  #picked { color: #e8b923; min-height: 1.4em; font-size: 14px; }
+  #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 8px;
+            background: #000a; max-width: 80vw; text-align: center; }
+  .label { position: fixed; left: 0; top: 0; padding: 2px 7px; border-radius: 5px; font: 600 12px system-ui, sans-serif;
+           background: #101216c8; border: 1px solid #ffffff30; white-space: nowrap; pointer-events: none; will-change: transform; }
+  .label.alarm { color: #ff8a70; border-color: #ff5a3c; }
 </style>
 </head>
 <body>
-<canvas></canvas>
-<nav>
-  <a href="?scene=0">hello</a><a href="?scene=1">spheres</a><a href="?scene=2">features</a><a href="?scene=3">refined</a>
-  <a href="?scene=4">line</a><a href="?scene=5">cad</a><a href="?scene=6">game</a><a href="?scene=7">studio</a><a href="?scene=8">shaders</a>
-</nav>
-<div id="info"></div>
+<canvas tabindex="0"></canvas>
+<div id="labels"></div>
+<header><h1>brayer</h1><nav></nav></header>
+<footer>
+  <div id="picked"></div>
+  <div id="hint"></div>
+  <div><label>Quality <select id="tier"><option value="auto">Auto</option><option value="2">High</option>
+       <option value="1">Medium</option><option value="0">Low</option></select></label> <span id="tiernote"></span></div>
+  <div id="stats"></div>
+</footer>
+<div id="status" hidden></div>
 <script src="brayer-webgl.js"></script>
-<script src="demo.js"></script>
+<script src="gallery.js"></script>
 </body>
 </html>

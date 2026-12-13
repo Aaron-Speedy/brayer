@@ -3,6 +3,38 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.6.0 (2026-12-13)
+
+Added (compatible with 1.5; the OpenGL 4.5 path draws the same):
+
+- `br_view_warm`: every program a view needs begun at once, never
+  waiting (KHR_parallel_shader_compile); the page shows "compiling"
+  instead of a frozen first frame. Programs are checked once linked, not
+  shader by shader, and blended batches no longer build shadow programs.
+- `br_gpu_lost`, `br_gpu_restore` and `br_desc.restorable` (on by default
+  in the web build): a lost WebGL context comes back with the same
+  picture, from copies brayer keeps of meshes, textures and an image
+  environment.
+- `br_tex_set` (a texture's pixels replaced, its handle kept) and
+  `br_gltfio.made`: glTF pictures decoded by the browser arrive after the
+  model is shown.
+- WebGL 2: WEBGL_multi_draw (one call a pipeline, `gl_DrawID`; two
+  imports more, 78), EXT_color_buffer_half_float where float targets are
+  missing, `webglcontextlost`/`restored` handled in `brayer-webgl.js`,
+  which also takes `{ debug, without }`.
+- `web/index.html`: a gallery (a pumping plant with alarms and picking,
+  materials in a studio light, a glTF valve, material code, a 3,000-part
+  assembly) with quality tiers it shows, touch orbit and pinch, sizing by
+  device pixels; `web/gallery.c`, `web/gallery.js`, `web/assets/valve.glb`
+  (made by `tools/make_glb.py`); `web/shots.mjs` (screenshots and times on
+  a desktop and a phone profile). The test page is now `web/test.html`.
+
+Fixed:
+
+- Without EXT_clip_control (6% of browsers) the vertex shaders' renamed
+  `main` was `br__main`, an identifier GLSL ES reserves: Firefox refused
+  every shader and drew nothing.
+
 ## 1.5.0 (2026-12-13)
 
 Added (compatible with 1.4; the OpenGL 4.5 path unchanged):

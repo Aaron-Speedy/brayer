@@ -1,8 +1,48 @@
 # Status
 
-Version 1.5.0 on branch `web`, 1.4.0 on master (`v1.0.0` to `v1.4.0`
+Version 1.6.0 on branch `webplus`, 1.5.0 on branch `web`, 1.4.0 on master (`v1.0.0` to `v1.4.0`
 are tagged). Every number here is measured; the commands that repeat them
 are in `docs/performance.md`.
+
+## 1.6.0 (the web, widely)
+
+Measured on vigor (UHD 620, Mesa; headless Chromium with ANGLE on the
+GPU, and Firefox), with the machine's load average at 20 to 30: times
+here move by 2x from run to run, so each is a range of runs.
+
+- [x] Reach (`docs/backend.md`, "Reach"): what 99.97% of WebGL 2
+      browsers have is enough; half-float targets where float ones are
+      missing (the same picture, tested in Chromium), and every optional
+      extension's absence tested at once ("bare": no clip control, depth
+      clamp, multi-draw or parallel compiles: mean 0.009 to 0.044 of 255
+      against the goldens). Fixed on the way: without clip control
+      Firefox drew nothing in 1.5 (`br__main`, reserved in GLSL ES).
+- [x] A lost context (`br_gpu_lost`, `br_gpu_restore`): restored
+      pictures equal to the never-lost ones to the bit, natively (GL 4.5
+      and GLES3) and in both browsers.
+- [x] WEBGL_multi_draw: the same pictures to the bit with it and
+      without; draw calls in the test scenes: cad 30 to 10, game 36 to
+      19, shaders 52 to 32 (Firefox has no multi-draw: the old counts).
+      2,000 separate parts (`BENCH=1 node web/test.mjs`), Chromium: 1,025
+      calls to 2; CPU time submitting 2.5-2.8 ms to 1.5-2.6 ms; the frame
+      (read back each time, on this loaded machine) within the noise.
+- [x] The first picture (`br_view_warm`; `?nowarm` for without): every
+      program begun at once, the page never frozen; blended batches no
+      longer build shadow programs. Chromium, ms, warm against not (two
+      runs each): cad 498/685 vs 771/533, game 1582/1974 vs 3144/1485,
+      shaders 8159/11885 vs 16066/6504; 1.5's were 1782, 2936, 14226.
+      Firefox (no parallel compiles): game 3335/2194 vs 4126/2017,
+      shaders 1846/2420 vs 5939/1593; 1.5: 4009 and 5224. On this machine
+      the compiler threads share eight cores with load 20, so the gain
+      is not resolved by these numbers; the page staying responsive is.
+- [x] The gallery (`web/index.html`, `docs/gallery/web-*.jpg`),
+      `web/shots.mjs`: desktop 1280x800 at High, phone 412x915 at 2.625
+      with the CPU slowed 4x at Medium (the GPU stays the UHD 620's).
+      First pictures 0.8 to 4.1 s (the plant 11.7 s in one run: compile
+      contention), frames 28 to 54 ms median while turning under load.
+- [x] Tests: `web/test.mjs` 60 checks, the gallery's five scenes per
+      browser (start, draw, move, pictures arrive, no diagnostics);
+      `tests/render.c` lost/restore and warm checks on both profiles.
 
 ## 1.5.0 (WebGL 2)
 
