@@ -1,8 +1,25 @@
 # Status
 
-Version 1.6.0 on branch `webplus`, 1.5.0 on branch `web`, 1.4.0 on master (`v1.0.0` to `v1.4.0`
+Version 1.7.0 on branch `firstpic`, 1.6.0 on master (`v1.0.0` to `v1.6.0`
 are tagged). Every number here is measured; the commands that repeat them
 are in `docs/performance.md`.
+
+## 1.7.0 (the first picture)
+
+- [x] Why it was slow, measured (`web/shots.mjs`, the browser's CPU time
+      by process; `?trace` lists programs and blocking queries): sync
+      queries waited behind compiles in Chromium's GPU process (one 4.5 s);
+      the GPU process compiled one program at a time; the lit program cost
+      0.5 s on Mesa (texture reads multiplied by inlining and unrolling);
+      20 programs where 15 do.
+- [x] A preview from a small program while the rest compile; the full
+      picture identical to before (native tests, both profiles; the web
+      goldens).
+- [x] Cold first pictures (best of three, load 25 to 30): pump station
+      5.2 s to 1.3 s, materials 2.3 to 1.75, valve 2.4 to 2.2, material
+      code 5.0 to 1.0, assembly 2.4 to 0.85. Not yet under 1 s in every
+      scene on this loaded machine: the page and module take 0.3 to 0.6 s
+      before brayer begins a program (the valve waits for its glTF too).
 
 ## 1.6.0 (the web, widely)
 

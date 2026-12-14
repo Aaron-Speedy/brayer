@@ -55,6 +55,24 @@ sees every source and may replace it.
 
 ### Shader changes for other backends to follow
 
+- 2026-12-13 (1.7.0, branch `firstpic`): `mesh.frag`: blending is a
+  uniform, `u_blend` (int; was the `BR_BLEND` define, now gone: one
+  program serves opaque and blended batches; the backend sets it per
+  batch). A new variant, `BR_PREVIEW` (its own `main`: base color and
+  texture, the sun unshadowed, the ambient light, `br_tonemap` when direct;
+  no material code), with a uniform `u_mask` (int: alpha testing). The
+  material's textures are read in a loop (`nt`, up to the last one it
+  has) through one `br_mtex`, which loops over the triplanar sides; the
+  sun's second cascade near a split is read in the same loop as the
+  first. The same results; each written once, because compilers inline
+  and unroll, and the lit shader took half a second to compile on Mesa
+  (now a quarter). `ao.frag`: the sample loop runs to a uniform,
+  `u_samples` (8; was the constant `NS`, which compilers unrolled: half
+  the compile time). Program keys (generated, not in `shaders/`): a
+  program is per pass, alpha testing and material code, not per sides
+  (double-sided materials no longer build their own copies); depth and
+  shadow passes leave material code out unless it has vertex code or its
+  surface code contains `discard`.
 - 2026-12-13 (1.6.0, branch `webplus`): `common.glsl` (GLES3 part):
   `BR_ROOT`, a draw's first node slot: `u_root`, or with `BR_MULTIDRAW`
   (WEBGL_multi_draw) entry `gl_DrawID` of a table of roots that follows
@@ -138,15 +156,55 @@ Smaller `br_desc.vertex_bytes` and `index_bytes` suit a page (the demo:
 24 and 16 MiB; the gallery 16 and 12): the vertex texture is allocated
 whole when the engine is made.
 
-The first picture: before drawing, call `br_view_warm(e, v)` each frame
-until it returns 1. It begins every program the view needs at once and
-never waits; with KHR_parallel_shader_compile (76% of browsers) the
-browser compiles them on threads of its own while the page stays
-responsive (show "compiling"); without it they are still begun together
-and the first `br_draw` waits for them. A program brayer would otherwise
-build in the middle of a frame (a new material kind later) is built then,
-as before. A program is checked only when it has linked (one wait, not one
-a shader); a failure reports the shader's own log.
+The first picture: call `br_view_warm(e, v)` each frame until it returns
+1, and `br_draw` as usual. It begins the programs the view needs and
+never waits; while they compile, `br_draw` draws a preview (since 1.7:
+simple shading, no effects, its own small program built first) and the
+full picture follows. Measured on 2026-12-13 with `web/shots.mjs`
+(FIRSTONLY=1 REPS=3, the best of three; vigor, UHD 620, headless
+Chromium with ANGLE on Mesa, the gallery at High, 1280x800, a fresh
+browser each time with its GPU process started and every shader cache
+off; the machine's load average 25 to 30 from other work, so the wall
+clock moves by half from run to run), wall ms and the browser's CPU ms:
+
+| scene        | 1.6 first picture | 1.7 preview   | 1.7 full picture |
+|--------------|-------------------|---------------|------------------|
+| pump station | 5207 (4960 CPU)   | 1311 (1760)   | 5044 (4830)      |
+| materials    | 2296 (2450)       | 1754 (2230)   | 3707 (3970)      |
+| valve        | 2420 (2700)       | 2246 (2100)   | 4804 (3890)      |
+| material code| 4975 (4790)       | 1044 (1820)   | 4809 (4910)      |
+| assembly     | 2434 (2520)       | 846 (1650)    | 2237 (3240)      |
+
+The full picture now comes later than 1.6's in three scenes: the preview
+and its program come first, and this machine's load stretches the rest.
+A repeat visit (the browser's caches on) compiles nothing.
+
+What made it slow, and what changed (each measured as the browser's CPU
+time, not the wall clock):
+
+- A browser's GPU process answers every question in order: a `getError`,
+  `isBuffer` or `getBufferParameter` waits for every compile begun before
+  it. Brayer asked a few each frame (whether the context is its own,
+  whether a call left an error) and once in `br_view_warm`; one of them
+  waited 4.5 s for the pump station's 20 programs. The web build asks
+  none after starting (`brayer-webgl.js`'s debug option checks every call
+  instead); `br_view_warm` asks only `COMPLETION_STATUS`.
+- The GPU process also compiled them one at a time, so a picture drawn
+  with all begun waited for all. The preview's program is begun first,
+  the rest a frame after it is built.
+- Programs: the lit mesh program cost 0.5 s of CPU on Mesa (each texture
+  read written 5 x 3 x 8 times after inlining and unrolling); now 0.25 s
+  (see "Shader changes"). Blended batches share the opaque program;
+  depth and shadow passes share one program unless material code moves
+  vertices or discards; double-sided materials share too: the pump
+  station 20 programs to 15, the material code scene 21 to 15.
+- A picture environment's bake waited for its program inside
+  `br_env_set`; the picture is uploaded there and the bake done at the
+  first full draw.
+- Program binaries: WebGL has no `getProgramBinary`; browsers keep
+  compiled programs themselves (Chromium on disk, by source), so a repeat
+  visit with the same brayer compiles nothing (CACHE=1 in
+  `web/shots.mjs`). Nothing for brayer to do but keep its sources stable.
 
 A lost context: in the page's `webglcontextlost` listener call
 `br_gpu_lost(e)` (stop the loop's GL work; brayer draws nothing until

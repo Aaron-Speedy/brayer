@@ -3,6 +3,33 @@
 Versions follow semantic versioning; the compatibility promise is at the
 top of `brayer.h` (by `BRAYER_VERSION`).
 
+## 1.7.0 (2026-12-13)
+
+Added (compatible with 1.6):
+
+- A preview while shaders compile: between `br_view_warm` saying 0 and
+  saying 1, `br_draw` draws simple shading (base color and texture, the
+  sun unshadowed, the ambient light; no material code or effects) from a
+  small program built first, and the full picture follows. The gallery
+  shows its first picture in 0.8 to 2.2 s cold on a loaded UHD 620
+  (1.6: 2.3 to 5.2 s).
+
+Changed (the same pictures):
+
+- Fewer, cheaper programs: blending is a uniform, not a variant; depth and
+  shadow passes leave out material code that neither moves vertices nor
+  discards; double-sided materials share programs (the pump station 20
+  programs to 15). The lit shader's texture reads and the AO loop are
+  written so compilers do not multiply them (Mesa: 0.5 s to 0.25 s).
+- WebGL: no `getError`, `isBuffer` or `getBufferParameter` after start
+  (each waited in the browser's GPU process for every compile begun; one
+  held the pump station's first picture 4.5 s); renderbuffer sample counts
+  asked once a format. A picture environment's bake no longer waits for
+  its program inside `br_env_set`.
+- `web/free/libc.c`: memset and memcpy 8 bytes at a time.
+- `web/shots.mjs` measures first pictures cold (a fresh browser a scene,
+  caches off) by wall clock and by the browser's CPU time.
+
 ## 1.6.0 (2026-12-13)
 
 Added (compatible with 1.5; the OpenGL 4.5 path draws the same):

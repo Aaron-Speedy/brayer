@@ -3,7 +3,15 @@
 // tone mapped (direct) or as HDR. Variants by defines:
 //   BR_DEPTH_ONLY    shadow map and prepass: only alpha testing
 //   BR_OUTLINE_PASS  the outline mask: the node's outline group
-//   BR_MASK, BR_BLEND alpha modes
+//   BR_MASK          alpha testing
+//   BR_PREVIEW       the first picture while the others compile: base
+//                    color, the sun unshadowed and the ambient light; no
+//                    material code; alpha testing and blending uniforms.
+//                    It compiles in a third of the time.
+// Blending is a uniform (u_blend), not a variant. Texture reads are each
+// written once, in loops whose counts are the material's: compilers inline
+// and unroll everything else, and a read written five times over three
+// sides and eight samplers made this shader take half a second to compile.
 in vec3 v_world;
 in vec3 v_nrm;
 in vec4 v_tan;
@@ -26,6 +34,10 @@ layout(binding = 12) uniform sampler2DArray br_tl0;
 layout(binding = 13) uniform sampler2DArray br_tl1;
 layout(binding = 14) uniform sampler2DArray br_tl2;
 layout(binding = 15) uniform sampler2DArray br_tl3;
+uniform int u_blend;   // premultiplied output for blending
+#ifdef BR_PREVIEW
+uniform int u_mask;    // alpha testing
+#endif
 
 struct br_surf {
     vec3 world; vec3 normal; vec3 view; vec2 uv; vec4 color;
@@ -91,15 +103,20 @@ br_uvs br_uv_setup(BrMat M, vec3 n)
 
 vec4 br_mtex(uint ref, br_uvs u)
 {
-    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);
     vec4 r = vec4(0.0);
-    if (u.w.x > 0.0) r += br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x;
-    if (u.w.y > 0.0) r += br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y;
-    if (u.w.z > 0.0) r += br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;
+    for (int i = 0; i < (u.tri ? 3 : 1); i++) {
+        vec3 c; vec2 dx, dy; float w;
+        if (!u.tri) { c = vec3(u.uv, 0.0); dx = u.dx; dy = u.dy; w = 1.0; }
+        else if (i == 0) { c = vec3(u.px, 0.0); dx = u.dxx; dy = u.dxy; w = u.w.x; }
+        else if (i == 1) { c = vec3(u.py, 0.0); dx = u.dyx; dy = u.dyy; w = u.w.y; }
+        else { c = vec3(u.pz, 0.0); dx = u.dzx; dy = u.dzy; w = u.w.z; }
+        if (!u.tri) return br_tex(ref, c, dx, dy);
+        if (w > 0.0) r += br_tex(ref, c, dx, dy) * w;
+    }
     return r;
 }
 
-#if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS)
+#if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS) && !defined(BR_PREVIEW)
 
 // The sun's shadow: the cascade by view depth, the point pushed out along
 // the normal by a texel, a 5x5 tent filter in 9 bilinear compares
@@ -142,16 +159,18 @@ float br_shadow(vec3 world, vec3 n, float NoL)
     int c = 0;
     while (c < nc - 1 && vz > u_splits[c]) c++;
     float k = u_texel[c] * u_shadowp.z * (1.0 + 2.0 * sqrt(max(1.0 - NoL * NoL, 0.0)));
-    float s = br_shadow_cascade(c, world + n * k);
-    // the last cascade fades out over its last tenth
+    // the last cascade fades out over its last tenth; the next cascade is
+    // blended in near a split (no seam): a second cascade read in the same
+    // loop (one call written, not two)
     float end = u_splits[nc - 1];
-    if (c == nc - 1) s = mix(s, 1.0, smoothstep(end * 0.9, end, vz));
-    // the next cascade blended in near a split (no seam)
-    else {
-        float f = smoothstep(u_splits[c] * 0.9, u_splits[c], vz);
-        if (f > 0.0) s = mix(s, br_shadow_cascade(c + 1, world + n * k * u_texel[c + 1] / u_texel[c]), f);
+    float f = c == nc - 1 ? 0.0 : smoothstep(u_splits[c] * 0.9, u_splits[c], vz);
+    float s = 1.0, s1 = 1.0;
+    for (int i = 0; i < (f > 0.0 ? 2 : 1); i++) {
+        float r = br_shadow_cascade(c + i, world + n * (i == 0 ? k : k * u_texel[c + 1] / u_texel[c]));
+        if (i == 0) s = r; else s1 = r;
     }
-    return s;
+    if (c == nc - 1) return mix(s, 1.0, smoothstep(end * 0.9, end, vz));
+    return f > 0.0 ? mix(s, s1, f) : s;
 }
 
 struct br_pbr { vec3 n, v, dc, f0; float a, NoV, ecomp; };
@@ -263,6 +282,31 @@ vec3 br_apply_fog(vec3 c, vec3 world)
 float br_sun_shadow(vec3 world, vec3 normal) { return 1.0; }
 #endif
 
+#ifdef BR_PREVIEW
+void main()
+{
+    BrInst I = br_inst_at(v_slot);
+    BrMat M = br_mat_at(I.m.x);
+    vec3 n = normalize(v_nrm);
+    if (!gl_FrontFacing) n = -n;
+    vec4 base = M.color * v_col * br_unpack(I.m.z);
+    if (M.tex.x != 0u) base *= br_mtex(M.tex.x, br_uv_setup(M, n));
+    if (u_mask != 0 && base.a < M.emissive.w) discard;
+    vec3 c = base.rgb;
+    float lit = 0.0;
+    if ((floatBitsToUint(M.misc.w) & 1u) == 0u) {
+        vec3 dc = base.rgb * (1.0 - M.pbr.x);
+        float NoL = max(dot(n, u_sun_dir.xyz), 0.0);
+        // (reflections: the ambient light seen in the mirror direction)
+        vec3 f0 = mix(vec3(0.04), base.rgb, M.pbr.x), V = normalize(u_eye.xyz - v_world);
+        c = dc * br_sh(n) + f0 * br_sh(reflect(-V, n)) + (u_sun_dir.w > 0.0 ? dc / BR_PI * u_sun_color.rgb * NoL : vec3(0.0));
+        if (u_misc.y > 0.0) c = br_tonemap(c + M.emissive.rgb);
+        lit = 1.0;
+    } else
+        c += M.emissive.rgb;
+    o_color = u_blend != 0 ? vec4(c * base.a, base.a) : vec4(c, lit);
+}
+#else
 void main()
 {
     BrInst I = br_inst_at(v_slot);
@@ -279,7 +323,21 @@ void main()
     if (!gl_FrontFacing) n = -n;
     br_uvs U = br_uv_setup(M, n);
     vec4 base = M.color * v_col * br_unpack(I.m.z);
+#ifdef BR_DEPTH_ONLY
     if (M.tex.x != 0u) base *= br_mtex(M.tex.x, U);
+#else
+    // the material's textures (base, metal-rough, normal, occlusion,
+    // emission), up to the last one it has, through one br_mtex
+    vec4 T0 = vec4(1.0), T1 = vec4(1.0), T2 = vec4(1.0), T3 = vec4(1.0), T4 = vec4(1.0);
+    int nt = M.tex2.x != 0u ? 5 : M.tex.w != 0u ? 4 : M.tex.z != 0u ? 3 : M.tex.y != 0u ? 2 : M.tex.x != 0u ? 1 : 0;
+    for (int k = 0; k < nt; k++) {
+        uint ref = k == 0 ? M.tex.x : k == 1 ? M.tex.y : k == 2 ? M.tex.z : k == 3 ? M.tex.w : M.tex2.x;
+        if (ref == 0u) continue;
+        vec4 t = br_mtex(ref, U);
+        if (k == 0) T0 = t; else if (k == 1) T1 = t; else if (k == 2) T2 = t; else if (k == 3) T3 = t; else T4 = t;
+    }
+    base *= T0;
+#endif
 #if defined(BR_MASK) || defined(BR_DEPTH_ONLY)
 #ifdef BR_MASK
     if (base.a < M.emissive.w) discard;
@@ -302,12 +360,12 @@ void main()
     s.roughness = M.pbr.y;
     s.occlusion = 1.0;
     if (M.tex.y != 0u) {
-        vec4 mr = br_mtex(M.tex.y, U);
+        vec4 mr = T1;
         s.roughness *= mr.g;
         s.metallic *= mr.b;
     }
     if (M.tex.z != 0u) {
-        vec3 tn = br_mtex(M.tex.z, U).xyz * 2.0 - 1.0;
+        vec3 tn = T2.xyz * 2.0 - 1.0;
         tn.xy *= M.pbr.w;
         vec3 t = v_tan.xyz - n * dot(n, v_tan.xyz);
         if (dot(t, t) > 1e-12) {
@@ -316,9 +374,9 @@ void main()
             n = normalize(t * tn.x + b * tn.y + n * max(tn.z, 1e-3));
         }
     }
-    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);
+    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (T3.r - 1.0);
     s.emissive = M.emissive.rgb;
-    if (M.tex2.x != 0u) s.emissive *= br_mtex(M.tex2.x, U).rgb;
+    if (M.tex2.x != 0u) s.emissive *= T4.rgb;
     s.normal = n;
     s.color = base;
     s.unlit = (mflags & 1u) != 0u;
@@ -347,11 +405,8 @@ void main()
     c += s.emissive;
     c = br_apply_fog(c, s.world);
     if (u_misc.y > 0.0 && lit > 0.0) c = br_tonemap(c);   // direct: straight to the output
-#ifdef BR_BLEND
-    o_color = vec4(c * alpha, alpha);
-#else
-    o_color = vec4(c, lit);
-#endif
+    o_color = u_blend != 0 ? vec4(c * alpha, alpha) : vec4(c, lit);
 #endif
 #endif
 }
+#endif

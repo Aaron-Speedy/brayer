@@ -10,15 +10,20 @@ double br_math(int32_t op, double x, double y);
 enum { M_SIN, M_COS, M_TAN, M_ASIN, M_ACOS, M_ATAN, M_ATAN2, M_EXP, M_LOG, M_LOG2, M_LOG10, M_POW,
        M_CBRT, M_HYPOT, M_SINH, M_COSH, M_TANH, M_EXPM1, M_LOG1P, M_FMOD, M_SQRT };
 
+// (Bytes to an 8-byte boundary, then 32 bytes a turn in 8-byte words, then
+// the rest: wasm32 has no bulk-memory instructions from avcc yet, and a
+// word at a time made zeroing brayer's arena a tenth of the first picture.)
 void *memcpy(void *d, void const *s, size_t n)
 {
     unsigned char *a = d;
     unsigned char const *b = s;
-    if (!(((uintptr_t)a | (uintptr_t)b | n) & 3)) {   // words, when everything is aligned
-        uint32_t *wa = (uint32_t *)a;
-        uint32_t const *wb = (uint32_t const *)b;
-        for (n /= 4; n--;) *wa++ = *wb++;
-        return d;
+    if (!(((uintptr_t)a ^ (uintptr_t)b) & 7)) {   // the same alignment: words
+        while (n && ((uintptr_t)a & 7)) *a++ = *b++, n--;
+        uint64_t *wa = (uint64_t *)a;
+        uint64_t const *wb = (uint64_t const *)b;
+        for (; n >= 32; n -= 32, wa += 4, wb += 4) wa[0] = wb[0], wa[1] = wb[1], wa[2] = wb[2], wa[3] = wb[3];
+        for (; n >= 8; n -= 8) *wa++ = *wb++;
+        a = (unsigned char *)wa, b = (unsigned char const *)wb;
     }
     while (n--) *a++ = *b++;
     return d;
@@ -28,6 +33,7 @@ void *memmove(void *d, void const *s, size_t n)
 {
     unsigned char *a = d;
     unsigned char const *b = s;
+    if (a + n <= b || b + n <= a) return memcpy(d, s, n);
     if (a < b) while (n--) *a++ = *b++;
     else for (a += n, b += n; n--;) *--a = *--b;
     return d;
@@ -36,12 +42,11 @@ void *memmove(void *d, void const *s, size_t n)
 void *memset(void *d, int c, size_t n)
 {
     unsigned char *a = d;
-    if (!c && !(((uintptr_t)a | n) & 3)) {
-        uint32_t *w = (uint32_t *)a;
-        for (n /= 4; n--;) *w++ = 0;
-        return d;
-    }
-    while (n--) *a++ = (unsigned char)c;
+    while (n && ((uintptr_t)a & 7)) *a++ = (unsigned char)c, n--;
+    uint64_t v = (uint64_t)(unsigned char)c * 0x0101010101010101ull, *w = (uint64_t *)a;
+    for (; n >= 32; n -= 32, w += 4) w[0] = v, w[1] = v, w[2] = v, w[3] = v;
+    for (; n >= 8; n -= 8) *w++ = v;
+    for (a = (unsigned char *)w; n--;) *a++ = (unsigned char)c;
     return d;
 }
 

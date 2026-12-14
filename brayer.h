@@ -171,9 +171,9 @@
 // leaves bound, and pictures to the pixel (shading may improve within
 // the tolerances of the image tests).
 #define BRAYER_VERSION_MAJOR 1
-#define BRAYER_VERSION_MINOR 6
+#define BRAYER_VERSION_MINOR 7
 #define BRAYER_VERSION_PATCH 0
-#define BRAYER_VERSION "1.6.0"
+#define BRAYER_VERSION "1.7.0"
 #define BRAYER_VERSION_NUMBER (BRAYER_VERSION_MAJOR * 10000 + BRAYER_VERSION_MINOR * 100 + BRAYER_VERSION_PATCH)
 
 #include <stddef.h>
@@ -863,9 +863,14 @@ void br_touch(br_engine *);
 // threads of its own where it can: KHR_parallel_shader_compile in
 // browsers) instead of one after another inside the first br_draw.
 // Returns 1 when all are built, 0 while some still compile: it never
-// waits, so a page calls it each frame and draws once it says 1 (br_draw
-// before then waits for what it uses). Programs needed later (a new kind
-// of material, a feature turned on) are built on first use, as before.
+// waits; call it each frame. Programs needed later (a new kind of
+// material, a feature turned on) are built on first use, as before.
+// While it says 0, br_draw draws a preview (since 1.7): simple shading
+// (base color and its texture, the sun unshadowed, the ambient light; no
+// material code, no effects) once the preview's own program is built (a
+// third of the full one's time; the rest are begun a frame after it, as a
+// browser compiles one at a time), and 0 before; the full picture follows
+// when br_view_warm says 1. A page that wants no preview draws only then.
 int32_t br_view_warm(br_engine *, br_view);
 
 // ----------------------------------------------------------------------
@@ -1098,6 +1103,11 @@ br_glproc br_webgl(void);
 #  define BR__ES 1
 #else
 #  define BR__ES 0
+#endif
+#ifdef BRAYER_WEB
+#  define BR__WEB 1
+#else
+#  define BR__WEB 0
 #endif
 
 // Requirements: the C library's <math.h> (sqrtf, sinf, cosf, acosf,
@@ -1871,6 +1881,10 @@ struct br__view {
     br_camera       drawn_cam;
     uint64_t        drawn_version;
     b32             ever;           // drawn at least once
+    b32             warming;        // br_view_warm said not yet: br_draw previews
+    b32             previewed;      // the last picture drawn was a preview
+    b32             preview_now;    // (inside br_draw: this frame is one)
+    b32             preview_ready;  // br_view_warm found the preview's programs built
     int32_t         refine;         // refinement frames done (0: none)
     br_hookfn       hook[BR_NHOOKS];
     void           *hookctx[BR_NHOOKS];
@@ -1891,6 +1905,7 @@ static void br__gl_mesh(br_engine *, br__vtx const *, int32_t vfirst, int32_t nv
 static b32  br__gl_tex(br_engine *, int32_t cls, int32_t layer, int32_t srgb, uint8_t const *rgba);
 static void br__gl_view_free(br_engine *, br__view *);
 static void br__gl_bake_now(br_engine *);
+static void br__gl_env_set(br_engine *);
 static int32_t br__gl_draw(br_engine *, br__view *);
 static int32_t br__gl_read(br_engine *, br__view *, uint8_t *rgba);
 static int32_t br__gl_read_begin(br_engine *, br__view *);
@@ -3842,8 +3857,6 @@ void br_env_set(br_engine *e, br_envdesc const *din)
         for (int k = 0; k < 3; k++) e->sh[i][k] = sh[i][k] * norm * A[i] / BR__PI;
     e->env_dirty = 1;
     e->version++;
-    // with a GPU, the picture is uploaded and the cubes baked now: the
-    // caller may free its pixels when this returns
     if (e->restorable) {   // the picture, kept for br_gpu_restore
         br__heap_free(&e->heap, e->keep_env, e->keep_env_n * 4);
         e->keep_env = 0;
@@ -3857,7 +3870,11 @@ void br_env_set(br_engine *e, br_envdesc const *din)
             }
         }
     }
-    if (e->gl && br__gl_here(e, "br_env_set")) br__gl_bake_now(e);
+    // with a GPU, the picture is uploaded now (the caller may free its
+    // pixels when this returns); the cubes are baked now if the bake's
+    // program is built, else at the next draw (br_view_warm begins it:
+    // a first picture does not wait for it here)
+    if (e->gl && br__gl_here(e, "br_env_set")) br__gl_env_set(e);
     e->env.pixels = 0;
 }
 
@@ -4507,6 +4524,7 @@ static char const *const br__glsl_ao_frag[] = {
     "layout(binding = 4) uniform sampler2D br_depth;\n"
     "uniform float u_radius;\n"
     "uniform vec2 u_src_px;   // 1 / the depth texture's size\n"
+    "uniform int u_samples;   // NS: a uniform, so compilers keep the loop (unrolled, it compiled 2x slower)\n"
     "\n"
     "// Depth, filtered: planes stay planes. (GLSL ES 3.00: depth textures are\n"
     "// not filterable, so the four texels are read and mixed here.)\n"
@@ -4559,10 +4577,10 @@ static char const *const br__glsl_ao_frag[] = {
     "    vec3 T2 = T * cos(ang) + B * sin(ang), B2 = cross(N, T2);\n"
     "    float radius = u_radius;\n"
     "    float occ = 0.0;\n"
-    "    const int NS = 8;\n"
-    "    for (int i = 0; i < NS; i++) {\n"
+    "    const int NS = 8;\n",
+    "    for (int i = 0; i < u_samples; i++) {\n"
     "        float f = (float(i) + 0.5) / float(NS);\n"
-    "        float a = float(i) * 2.39996323;\n",
+    "        float a = float(i) * 2.39996323;\n"
     "        float up = sqrt(f), side = sqrt(1.0 - f);\n"
     "        vec3 dir = T2 * (cos(a) * side) + B2 * (sin(a) * side) + N * up;\n"
     "        vec3 S = P + dir * radius * mix(0.15, 1.0, f * f);\n"
@@ -5241,7 +5259,15 @@ static char const *const br__glsl_mesh_frag[] = {
     "// tone mapped (direct) or as HDR. Variants by defines:\n"
     "//   BR_DEPTH_ONLY    shadow map and prepass: only alpha testing\n"
     "//   BR_OUTLINE_PASS  the outline mask: the node's outline group\n"
-    "//   BR_MASK, BR_BLEND alpha modes\n"
+    "//   BR_MASK          alpha testing\n"
+    "//   BR_PREVIEW       the first picture while the others compile: base\n"
+    "//                    color, the sun unshadowed and the ambient light; no\n"
+    "//                    material code; alpha testing and blending uniforms.\n"
+    "//                    It compiles in a third of the time.\n"
+    "// Blending is a uniform (u_blend), not a variant. Texture reads are each\n"
+    "// written once, in loops whose counts are the material's: compilers inline\n"
+    "// and unroll everything else, and a read written five times over three\n"
+    "// sides and eight samplers made this shader take half a second to compile.\n"
     "in vec3 v_world;\n"
     "in vec3 v_nrm;\n"
     "in vec4 v_tan;\n"
@@ -5264,6 +5290,10 @@ static char const *const br__glsl_mesh_frag[] = {
     "layout(binding = 13) uniform sampler2DArray br_tl1;\n"
     "layout(binding = 14) uniform sampler2DArray br_tl2;\n"
     "layout(binding = 15) uniform sampler2DArray br_tl3;\n"
+    "uniform int u_blend;   // premultiplied output for blending\n"
+    "#ifdef BR_PREVIEW\n"
+    "uniform int u_mask;    // alpha testing\n"
+    "#endif\n"
     "\n"
     "struct br_surf {\n"
     "    vec3 world; vec3 normal; vec3 view; vec2 uv; vec4 color;\n"
@@ -5289,7 +5319,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "{\n"
     "    uint cls = (ref >> 16) & 3u;\n"
     "    c.z = float(ref & 0xffffu);\n"
-    "    if ((ref & (1u << 20)) != 0u) {\n"
+    "    if ((ref & (1u << 20)) != 0u) {\n",
     "        if (cls == 0u) return textureGrad(br_ts0, c, dx, dy);\n"
     "        if (cls == 1u) return textureGrad(br_ts1, c, dx, dy);\n"
     "        if (cls == 2u) return textureGrad(br_ts2, c, dx, dy);\n"
@@ -5309,7 +5339,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    br_uvs u;\n"
     "    u.uv = v_uv;\n"
     "    u.dx = dFdx(v_uv);\n"
-    "    u.dy = dFdy(v_uv);\n",
+    "    u.dy = dFdy(v_uv);\n"
     "    u.tri = (floatBitsToUint(M.misc.w) & 8u) != 0u;\n"
     "    float k = 1.0 / max(M.misc.y, 1e-4);\n"
     "    vec3 p = v_world * k;\n"
@@ -5329,15 +5359,20 @@ static char const *const br__glsl_mesh_frag[] = {
     "\n"
     "vec4 br_mtex(uint ref, br_uvs u)\n"
     "{\n"
-    "    if (!u.tri) return br_tex(ref, vec3(u.uv, 0.0), u.dx, u.dy);\n"
     "    vec4 r = vec4(0.0);\n"
-    "    if (u.w.x > 0.0) r += br_tex(ref, vec3(u.px, 0.0), u.dxx, u.dxy) * u.w.x;\n"
-    "    if (u.w.y > 0.0) r += br_tex(ref, vec3(u.py, 0.0), u.dyx, u.dyy) * u.w.y;\n"
-    "    if (u.w.z > 0.0) r += br_tex(ref, vec3(u.pz, 0.0), u.dzx, u.dzy) * u.w.z;\n"
+    "    for (int i = 0; i < (u.tri ? 3 : 1); i++) {\n"
+    "        vec3 c; vec2 dx, dy; float w;\n"
+    "        if (!u.tri) { c = vec3(u.uv, 0.0); dx = u.dx; dy = u.dy; w = 1.0; }\n"
+    "        else if (i == 0) { c = vec3(u.px, 0.0); dx = u.dxx; dy = u.dxy; w = u.w.x; }\n"
+    "        else if (i == 1) { c = vec3(u.py, 0.0); dx = u.dyx; dy = u.dyy; w = u.w.y; }\n"
+    "        else { c = vec3(u.pz, 0.0); dx = u.dzx; dy = u.dzy; w = u.w.z; }\n"
+    "        if (!u.tri) return br_tex(ref, c, dx, dy);\n"
+    "        if (w > 0.0) r += br_tex(ref, c, dx, dy) * w;\n"
+    "    }\n"
     "    return r;\n"
     "}\n"
     "\n"
-    "#if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS)\n"
+    "#if !defined(BR_DEPTH_ONLY) && !defined(BR_OUTLINE_PASS) && !defined(BR_PREVIEW)\n"
     "\n"
     "// The sun's shadow: the cascade by view depth, the point pushed out along\n"
     "// the normal by a texel, a 5x5 tent filter in 9 bilinear compares\n"
@@ -5358,7 +5393,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    float u0 = (3.0 - 2.0 * sx) / uw0 - 2.0, u1 = (3.0 + sx) / uw1, u2 = sx / uw2 + 2.0;\n"
     "    float vw0 = 4.0 - 3.0 * sy, vw1 = 7.0, vw2 = 1.0 + 3.0 * sy;\n"
     "    float w0 = (3.0 - 2.0 * sy) / vw0 - 2.0, w1 = (3.0 + sy) / vw1, w2 = sy / vw2 + 2.0;\n"
-    "    float L = float(c), r = 0.0;\n"
+    "    float L = float(c), r = 0.0;\n",
     "    r += uw0 * vw0 * texture(br_shadowmap, vec4(b + vec2(u0, w0) * inv, L, z));\n"
     "    r += uw1 * vw0 * texture(br_shadowmap, vec4(b + vec2(u1, w0) * inv, L, z));\n"
     "    r += uw2 * vw0 * texture(br_shadowmap, vec4(b + vec2(u2, w0) * inv, L, z));\n"
@@ -5378,18 +5413,20 @@ static char const *const br__glsl_mesh_frag[] = {
     "    int nc = int(u_shadowp.y);\n"
     "    if (vz > u_splits[nc - 1]) return 1.0;\n"
     "    int c = 0;\n"
-    "    while (c < nc - 1 && vz > u_splits[c]) c++;\n",
+    "    while (c < nc - 1 && vz > u_splits[c]) c++;\n"
     "    float k = u_texel[c] * u_shadowp.z * (1.0 + 2.0 * sqrt(max(1.0 - NoL * NoL, 0.0)));\n"
-    "    float s = br_shadow_cascade(c, world + n * k);\n"
-    "    // the last cascade fades out over its last tenth\n"
+    "    // the last cascade fades out over its last tenth; the next cascade is\n"
+    "    // blended in near a split (no seam): a second cascade read in the same\n"
+    "    // loop (one call written, not two)\n"
     "    float end = u_splits[nc - 1];\n"
-    "    if (c == nc - 1) s = mix(s, 1.0, smoothstep(end * 0.9, end, vz));\n"
-    "    // the next cascade blended in near a split (no seam)\n"
-    "    else {\n"
-    "        float f = smoothstep(u_splits[c] * 0.9, u_splits[c], vz);\n"
-    "        if (f > 0.0) s = mix(s, br_shadow_cascade(c + 1, world + n * k * u_texel[c + 1] / u_texel[c]), f);\n"
+    "    float f = c == nc - 1 ? 0.0 : smoothstep(u_splits[c] * 0.9, u_splits[c], vz);\n"
+    "    float s = 1.0, s1 = 1.0;\n"
+    "    for (int i = 0; i < (f > 0.0 ? 2 : 1); i++) {\n"
+    "        float r = br_shadow_cascade(c + i, world + n * (i == 0 ? k : k * u_texel[c + 1] / u_texel[c]));\n"
+    "        if (i == 0) s = r; else s1 = r;\n"
     "    }\n"
-    "    return s;\n"
+    "    if (c == nc - 1) return mix(s, 1.0, smoothstep(end * 0.9, end, vz));\n"
+    "    return f > 0.0 ? mix(s, s1, f) : s;\n"
     "}\n"
     "\n"
     "struct br_pbr { vec3 n, v, dc, f0; float a, NoV, ecomp; };\n"
@@ -5423,7 +5460,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    // the sun\n"
     "    if (u_sun_dir.w > 0.0) {\n"
     "        vec3 l = u_sun_dir.xyz;\n"
-    "        float NoL = dot(P.n, l);\n"
+    "        float NoL = dot(P.n, l);\n",
     "        if (NoL > 0.0) c += br_direct(P, l, u_sun_color.rgb * br_shadow(s.world, P.n, NoL));\n"
     "    }\n"
     "    // the cluster's lights\n"
@@ -5448,7 +5485,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "        }\n"
     "        if (att > 0.0 && L.shadow.w > 0.0) {\n"
     "            // the light's shadow tile in the atlas: a spot's one, or the\n"
-    "            // cube face of a point light that faces this point; pushed out\n",
+    "            // cube face of a point light that faces this point; pushed out\n"
     "            // along the normal by about a texel here, 3x3 tent in 4 taps\n"
     "            int tile = int(L.shadow.x);\n"
     "            if (L.color.w < 1.5) {\n"
@@ -5484,7 +5521,7 @@ static char const *const br__glsl_mesh_frag[] = {
     "    float NoL = dot(normal, u_sun_dir.xyz);\n"
     "    return u_sun_dir.w > 0.0 && NoL > 0.0 ? br_shadow(world, normal, NoL) : 0.0;\n"
     "}\n"
-    "\n"
+    "\n",
     "vec3 br_apply_fog(vec3 c, vec3 world)\n"
     "{\n"
     "    if (u_fog.w == 0.0) return c;\n"
@@ -5501,6 +5538,31 @@ static char const *const br__glsl_mesh_frag[] = {
     "float br_sun_shadow(vec3 world, vec3 normal) { return 1.0; }\n"
     "#endif\n"
     "\n"
+    "#ifdef BR_PREVIEW\n"
+    "void main()\n"
+    "{\n"
+    "    BrInst I = br_inst_at(v_slot);\n"
+    "    BrMat M = br_mat_at(I.m.x);\n"
+    "    vec3 n = normalize(v_nrm);\n"
+    "    if (!gl_FrontFacing) n = -n;\n"
+    "    vec4 base = M.color * v_col * br_unpack(I.m.z);\n"
+    "    if (M.tex.x != 0u) base *= br_mtex(M.tex.x, br_uv_setup(M, n));\n"
+    "    if (u_mask != 0 && base.a < M.emissive.w) discard;\n"
+    "    vec3 c = base.rgb;\n"
+    "    float lit = 0.0;\n"
+    "    if ((floatBitsToUint(M.misc.w) & 1u) == 0u) {\n"
+    "        vec3 dc = base.rgb * (1.0 - M.pbr.x);\n"
+    "        float NoL = max(dot(n, u_sun_dir.xyz), 0.0);\n"
+    "        // (reflections: the ambient light seen in the mirror direction)\n"
+    "        vec3 f0 = mix(vec3(0.04), base.rgb, M.pbr.x), V = normalize(u_eye.xyz - v_world);\n"
+    "        c = dc * br_sh(n) + f0 * br_sh(reflect(-V, n)) + (u_sun_dir.w > 0.0 ? dc / BR_PI * u_sun_color.rgb * NoL : vec3(0.0));\n"
+    "        if (u_misc.y > 0.0) c = br_tonemap(c + M.emissive.rgb);\n"
+    "        lit = 1.0;\n"
+    "    } else\n"
+    "        c += M.emissive.rgb;\n"
+    "    o_color = u_blend != 0 ? vec4(c * base.a, base.a) : vec4(c, lit);\n"
+    "}\n"
+    "#else\n"
     "void main()\n"
     "{\n"
     "    BrInst I = br_inst_at(v_slot);\n"
@@ -5517,7 +5579,21 @@ static char const *const br__glsl_mesh_frag[] = {
     "    if (!gl_FrontFacing) n = -n;\n"
     "    br_uvs U = br_uv_setup(M, n);\n"
     "    vec4 base = M.color * v_col * br_unpack(I.m.z);\n"
+    "#ifdef BR_DEPTH_ONLY\n"
     "    if (M.tex.x != 0u) base *= br_mtex(M.tex.x, U);\n"
+    "#else\n"
+    "    // the material's textures (base, metal-rough, normal, occlusion,\n"
+    "    // emission), up to the last one it has, through one br_mtex\n"
+    "    vec4 T0 = vec4(1.0), T1 = vec4(1.0), T2 = vec4(1.0), T3 = vec4(1.0), T4 = vec4(1.0);\n"
+    "    int nt = M.tex2.x != 0u ? 5 : M.tex.w != 0u ? 4 : M.tex.z != 0u ? 3 : M.tex.y != 0u ? 2 : M.tex.x != 0u ? 1 : 0;\n"
+    "    for (int k = 0; k < nt; k++) {\n"
+    "        uint ref = k == 0 ? M.tex.x : k == 1 ? M.tex.y : k == 2 ? M.tex.z : k == 3 ? M.tex.w : M.tex2.x;\n"
+    "        if (ref == 0u) continue;\n"
+    "        vec4 t = br_mtex(ref, U);\n"
+    "        if (k == 0) T0 = t; else if (k == 1) T1 = t; else if (k == 2) T2 = t; else if (k == 3) T3 = t; else T4 = t;\n"
+    "    }\n"
+    "    base *= T0;\n"
+    "#endif\n"
     "#if defined(BR_MASK) || defined(BR_DEPTH_ONLY)\n"
     "#ifdef BR_MASK\n"
     "    if (base.a < M.emissive.w) discard;\n"
@@ -5540,12 +5616,12 @@ static char const *const br__glsl_mesh_frag[] = {
     "    s.roughness = M.pbr.y;\n"
     "    s.occlusion = 1.0;\n"
     "    if (M.tex.y != 0u) {\n"
-    "        vec4 mr = br_mtex(M.tex.y, U);\n"
+    "        vec4 mr = T1;\n"
     "        s.roughness *= mr.g;\n"
     "        s.metallic *= mr.b;\n"
     "    }\n"
     "    if (M.tex.z != 0u) {\n"
-    "        vec3 tn = br_mtex(M.tex.z, U).xyz * 2.0 - 1.0;\n"
+    "        vec3 tn = T2.xyz * 2.0 - 1.0;\n"
     "        tn.xy *= M.pbr.w;\n"
     "        vec3 t = v_tan.xyz - n * dot(n, v_tan.xyz);\n"
     "        if (dot(t, t) > 1e-12) {\n"
@@ -5554,9 +5630,9 @@ static char const *const br__glsl_mesh_frag[] = {
     "            n = normalize(t * tn.x + b * tn.y + n * max(tn.z, 1e-3));\n"
     "        }\n"
     "    }\n"
-    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (br_mtex(M.tex.w, U).r - 1.0);\n"
+    "    if (M.tex.w != 0u) s.occlusion = 1.0 + M.misc.x * (T3.r - 1.0);\n"
     "    s.emissive = M.emissive.rgb;\n"
-    "    if (M.tex2.x != 0u) s.emissive *= br_mtex(M.tex2.x, U).rgb;\n"
+    "    if (M.tex2.x != 0u) s.emissive *= T4.rgb;\n"
     "    s.normal = n;\n"
     "    s.color = base;\n"
     "    s.unlit = (mflags & 1u) != 0u;\n"
@@ -5585,14 +5661,11 @@ static char const *const br__glsl_mesh_frag[] = {
     "    c += s.emissive;\n"
     "    c = br_apply_fog(c, s.world);\n"
     "    if (u_misc.y > 0.0 && lit > 0.0) c = br_tonemap(c);   // direct: straight to the output\n"
-    "#ifdef BR_BLEND\n"
-    "    o_color = vec4(c * alpha, alpha);\n"
-    "#else\n"
-    "    o_color = vec4(c, lit);\n"
-    "#endif\n"
+    "    o_color = u_blend != 0 ? vec4(c * alpha, alpha) : vec4(c, lit);\n"
     "#endif\n"
     "#endif\n"
     "}\n"
+    "#endif\n"
     "\n",
     0};
 static char const *const br__glsl_mesh_vert[] = {
@@ -6067,7 +6140,7 @@ br_glproc br_webgl(void) { return br__webproc; }
 
 enum {
     BR__P_MESH, BR__P_DEPTH, BR__P_SHADOW, BR__P_OUTLINE, BR__P_LINE, BR__P_SKY, BR__P_GRID, BR__P_AO,
-    BR__P_AOBLUR, BR__P_BLOOMDOWN, BR__P_BLOOMUP, BR__P_POST, BR__P_COPY, BR__P_ENV, BR__P_DFG,
+    BR__P_AOBLUR, BR__P_BLOOMDOWN, BR__P_BLOOMUP, BR__P_POST, BR__P_COPY, BR__P_ENV, BR__P_DFG, BR__P_PREVIEW,
 };
 
 // A program; pend: linked but not yet looked at (br_view_warm's, so the
@@ -6112,6 +6185,8 @@ struct br__gl {
     int32_t  frame_rows, line_rows, mat_base;
     b32      noclip, noclamp;
     b32      multidraw;               // WEBGL_multi_draw: a call a batch, roots by gl_DrawID
+    int32_t  cstatus;                 // COMPLETION_STATUS: 0 not yet asked, 1 known, -1 unknown to the driver
+    b32      nowait;                  // a preview frame: programs still compiling are skipped
     br__esbind *esb;                  // BR__NESB, a pool for the programs pending (inactive #if branches count too)
     int32_t  nesb, npend;
     char    *scratch_base;            // the scratch block (kept through a lost context)
@@ -6155,8 +6230,13 @@ typedef struct br__vgl {
     b32      rb_want;                          // a copy asked for while both were in flight
 } br__vgl;
 
+// (WebGL: not asked. Each question is a round trip to the browser's GPU
+// process, which answers only after everything before it, shader compiles
+// included: a few per frame held the page's first picture back by
+// seconds. brayer-webgl.js's debug option checks after every call.)
 static void br__glcheck(br_engine *e, char const *where)
 {
+    if (BR__WEB) return;
     unsigned err = e->gl->f.GetError();
     if (err) {
         char msg[128];
@@ -6180,6 +6260,9 @@ static b32 br__gl_here(br_engine *e, char const *what)
     br__gl *g = e->gl;
     br__glf *f = &g->f;
     int sz = 0;
+    // (WebGL: the imports draw in one context, brayer's; asking would be
+    // three round trips to the GPU process, see br__glcheck)
+    if (BR__WEB) return 1;
     if (f->IsBuffer(g->sentinel)) f->GetNamedBufferParameteriv(g->sentinel, BR__GL_BUFFER_SIZE, &sz);
     if (sz == BR__SENTINEL) {
         g->foreign = 0;
@@ -6802,12 +6885,54 @@ static void br__finish_all(br_engine *e)
 
 // The program for a kind of pass and a pipeline, begun (compiled and
 // linked, not looked at) if it is not yet, and kept; null when the table is full.
+// Whether material code may discard (then its depth and shadow passes
+// run it too).
+static b32 br__discards(br_str s)
+{
+    for (iz i = 0; i + 7 <= s.len; i++)
+        if (!memcmp(s.data + i, "discard", 7)) return 1;
+    return 0;
+}
+
+// A program's key: what its source depends on (the canonical pipe in
+// bits 8 and up): the pass, the alpha mode (testing or not: blending is a
+// uniform), the material code; not the sides (a GL state). Depth and
+// shadow passes leave the material code out unless it moves vertices or
+// may discard.
+static uint64_t br__progkey(br_engine *e, int32_t kind, int32_t *pipep)
+{
+    int32_t pipe = *pipep, a = (pipe >> 7) & 3, c = (pipe >> 2) & 31;
+    if (kind == BR__P_MESH || kind == BR__P_DEPTH || kind == BR__P_SHADOW || kind == BR__P_OUTLINE) {
+        if (a == 2) a = 0;
+        if (kind == BR__P_OUTLINE) a = 0, c = 0;
+        if ((kind == BR__P_DEPTH || kind == BR__P_SHADOW) && c > 0 && c <= e->shaders.hi && (e->shaders.gen[c] & 1) &&
+            !e->shaderv[c].vertex.len && !br__discards(e->shaderv[c].surface))
+            c = 0;
+        pipe = a << 7 | c << 2;
+    } else
+        pipe = 0;   // (the preview: one for every pipeline)
+    *pipep = pipe;
+    return (uint64_t)kind | (uint64_t)pipe << 8;
+}
+
+// The program's entry if it was begun.
+static br__progent *br__issue_find(br_engine *e, int32_t kind, int32_t pipe, uint64_t *keyp)
+{
+    br__gl *g = e->gl;
+    uint64_t key = *keyp = br__progkey(e, kind, &pipe);
+    for (int32_t i = 0; i < g->nprogs; i++)
+        if (g->progs[i].key == key) return &g->progs[i];
+    return 0;
+}
+
 static br__progent *br__issue(br_engine *e, int32_t kind, int32_t pipe)
 {
     br__gl *g = e->gl;
-    uint64_t key = (uint64_t)kind | (uint64_t)pipe << 8;
-    for (int32_t i = 0; i < g->nprogs; i++)
-        if (g->progs[i].key == key) return &g->progs[i];
+    uint64_t key = 0;
+    br__progent *found = br__issue_find(e, kind, pipe, &key);
+    if (found) return found;
+    pipe = (int32_t)(key >> 8);
+
     if (g->nprogs >= (int32_t)BR__COUNT(g->progs)) {
         br__diag(e, BR_D_FULL, "too many shader programs");
         return 0;
@@ -6825,10 +6950,10 @@ static br__progent *br__issue(br_engine *e, int32_t kind, int32_t pipe)
     }
     unsigned vs = 0, fs = 0, p = 0;
     switch (kind) {
-    case BR__P_MESH: case BR__P_DEPTH: case BR__P_SHADOW: case BR__P_OUTLINE: {
+    case BR__P_MESH: case BR__P_DEPTH: case BR__P_SHADOW: case BR__P_OUTLINE: case BR__P_PREVIEW: {
         char *d = defs;
+        if (kind == BR__P_PREVIEW) strcat(d, "#define BR_PREVIEW 1\n");
         if (alpha == 1 && kind != BR__P_OUTLINE) strcat(d, "#define BR_MASK 1\n");
-        if (alpha == 2 && kind == BR__P_MESH) strcat(d, "#define BR_BLEND 1\n");
         if (kind == BR__P_DEPTH || kind == BR__P_SHADOW) strcat(d, "#define BR_DEPTH_ONLY 1\n");
         if (kind == BR__P_SHADOW) strcat(d, "#define BR_SHADOW_PASS 1\n");
         if (kind == BR__P_OUTLINE) strcat(d, "#define BR_OUTLINE_PASS 1\n");
@@ -6883,12 +7008,32 @@ static br__progent *br__issue(br_engine *e, int32_t kind, int32_t pipe)
     return pe;
 }
 
+// Whether a pending program has finished compiling (asked without
+// waiting; a driver that cannot say: yes).
+static b32 br__compiled(br_engine *e, br__progent *pe)
+{
+    br__gl *g = e->gl;
+    if (!pe->pend || !pe->prog || g->cstatus < 0) return 1;
+    int done = 1;
+    g->f.GetProgramiv(pe->prog, BR__GL_COMPLETION_STATUS, &done);
+    if (!g->cstatus) {   // asked once whether the driver knows it (see br_view_warm)
+        g->cstatus = 1;
+        if (!BR__WEB && g->f.GetError()) {
+            while (g->f.GetError()) {}
+            g->cstatus = -1, done = 1;
+        }
+    }
+    return done != 0;
+}
+
 // The program, built on first use (waited for) and kept; 0 when it
-// fails to build (the draws using it are skipped).
+// fails to build (the draws using it are skipped). In a preview frame
+// (nowait) a program still compiling is 0 too: what needs it is left out.
 static unsigned br__prog(br_engine *e, int32_t kind, int32_t pipe)
 {
     br__progent *pe = br__issue(e, kind, pipe);
     if (!pe) return 0;
+    if (pe->pend && e->gl->nowait && !br__compiled(e, pe)) return 0;
     if (pe->pend) br__finish(e, pe);
     return pe->prog;
 }
@@ -6958,6 +7103,8 @@ static uint32_t br__gl_view_texture(br__view *v)
 
 static uint32_t br__feat(br__view *v)
 {
+    // a preview: the background and grid, drawn straight to the output
+    if (v->preview_now) return v->d.features & (BR_SKY | BR_GRID);
     uint32_t f = v->d.features;
     if (f & (BR_BLOOM | BR_AO | BR_OUTLINE | BR_REFINE)) f |= BR_HDR;
     if (v->d.scale > 0 && v->d.scale != 1) f |= BR_HDR;
@@ -7668,14 +7815,13 @@ static void br__fill_sky(br_engine *e, br__ubo *u)
 // The environment cube and its prefiltered levels, when it changed.
 static void br__fullscreen(br_engine *e, unsigned p);
 
-static void br__bake_env(br_engine *e)
+// A picture environment's pixels to the GPU (they are there only while
+// br_env_set or br_gpu_restore runs; the bake may come later).
+static void br__env_upload(br_engine *e)
 {
     br__gl *g = e->gl;
     br__glf *f = &g->f;
-    unsigned pe = br__prog(e, BR__P_ENV, 0);
-    if (!pe) { e->env_dirty = 0; return; }
-    b32 image = e->env.kind == BR_ENV_IMAGE && e->env.pixels;   // (only while br_env_set runs)
-    if (image) {
+    if (e->env.kind == BR_ENV_IMAGE && e->env.pixels) {
         // the picture at its own resolution, with mips: the bake reads it
         // at the cube's density, the background (BR_SKY) at the screen's.
         // RGBA, since RGB16F need not be renderable and mips are made by
@@ -7724,6 +7870,15 @@ static void br__bake_env(br_engine *e)
         }
         f->GenerateTextureMipmap(g->envimg);
     }
+}
+
+static void br__bake_env(br_engine *e)
+{
+    br__gl *g = e->gl;
+    br__glf *f = &g->f;
+    unsigned pe = br__prog(e, BR__P_ENV, 0);
+    if (!pe) { e->env_dirty = 0; return; }
+    b32 image = e->env.kind == BR_ENV_IMAGE && g->envimg;
     br__ubo u;
     memset(&u, 0, sizeof u);
     br__fill_sky(e, &u);
@@ -7819,6 +7974,13 @@ static void br__gl_bake_now(br_engine *e)
     e->gl->f.UseProgram(0);
 }
 
+static void br__gl_env_set(br_engine *e)
+{
+    br__env_upload(e);
+    for (int32_t i = 0; i < e->gl->nprogs; i++)
+        if (e->gl->progs[i].key == (uint64_t)BR__P_ENV && !e->gl->progs[i].pend) br__gl_bake_now(e);
+}
+
 // ---- Drawing ------------------------------------------------------------
 
 static void br__mark(br_engine *e, br__vgl *g, int32_t k)
@@ -7880,12 +8042,14 @@ static void br__draw_batches(br_engine *e, br__lists const *L, int32_t b0, int32
         if (alpha < alpha_lo || alpha > alpha_hi) continue;
         b32 lines = (bt->pipe & 2) != 0;
         if (lines ? !lines_too : lines_too == 2) continue;
-        int32_t pk = lines ? BR__P_LINE : kind;
+        int32_t pk = lines ? BR__P_LINE : kind == BR__P_MESH && e->gl->nowait ? BR__P_PREVIEW : kind;
         int32_t pp = kind == BR__P_OUTLINE ? (bt->pipe & 1) : (kind == BR__P_MESH ? bt->pipe : (bt->pipe & ~2));
         if (kind != BR__P_MESH && alpha == 2) pp = pp & ~(3 << 7);
         unsigned p = br__prog(e, pk, lines ? 0 : pp);
         if (!p) continue;
         f->UseProgram(p);
+        if (kind == BR__P_MESH && !lines) f->ProgramUniform1i(p, br__loc(e, p, "u_blend"), alpha == 2);
+        if (pk == BR__P_PREVIEW) f->ProgramUniform1i(p, br__loc(e, p, "u_mask"), alpha == 1);
         if (bt->pipe & 1) f->Disable(BR__GL_CULL_FACE);
         else if (kind == BR__P_MESH || kind == BR__P_DEPTH) f->Enable(BR__GL_CULL_FACE);
         if (BR__ES && e->gl->multidraw) {
@@ -8117,7 +8281,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
         e->ginst_hi = 0;
     }
     if (e->mats_dirty) br__upload_mats(e);
-    if (e->env_dirty) br__bake_env(e);
+    if (e->env_dirty && !G->nowait) br__bake_env(e);   // (a preview does without)
     // the camera, jittered while refining
     float jx = 0, jy = 0;
     if (v->refine > 0) {
@@ -8477,6 +8641,7 @@ static int32_t br__gl_draw(br_engine *e, br__view *v)
             if (cc.ortho > 0) radius = BR__MAX(radius, cc.ortho * 0.02f);
             f->ProgramUniform1f(pa, br__loc(e, pa, "u_radius"), radius);
             f->ProgramUniform2f(pa, br__loc(e, pa, "u_src_px"), 1.0f / (float)g->rw, 1.0f / (float)g->rh);
+            f->ProgramUniform1i(pa, br__loc(e, pa, "u_samples"), 8);
             f->BindFramebuffer(BR__GL_FRAMEBUFFER, g->ao_fbo[0]);
             f->BindTextureUnit(4, g->pre_depth);
             br__fullscreen(e, pa);
@@ -8842,6 +9007,32 @@ int32_t br_draw(br_engine *e, br_view vh)
                !e->mats_dirty && !e->env_dirty && !((v->g->feat & BR_REFINE) && v->refine < rf);
     if (!idle && !br__gl_here(e, "br_draw")) return 0;
     if (br__gl_read_busy(e, v)) return 0;   // the GPU is behind: the picture waits, its change kept
+    // while br_view_warm says its programs are still compiling, a
+    // preview: simple shading (base color, the sun unshadowed, the ambient
+    // light; no material code), no effects, straight to the output, once
+    // its own few programs are built; programs still compiling are left out
+    // (see br__prog). The full picture follows when they are done.
+    if (v->warming) {
+        br__progent *pp = br__issue(e, BR__P_PREVIEW, 0);
+        br__progent *pc = v->d.to_framebuffer ? br__issue(e, BR__P_COPY, 0) : 0;
+        if (!pp || !br__compiled(e, pp) || (pc && !br__compiled(e, pc))) return 0;
+        // drawn again only when the camera moves, not for motion: frames
+        // queued behind the compiles in a browser's GPU process delay them
+        // (a turning model: the full picture 3 s later)
+        br__cam_step(e, v);
+        if (v->previewed && !memcmp(&v->drawn_cam, &v->cam, sizeof v->cam) && v->g && v->g->w == v->d.width &&
+            v->g->h == v->d.height)
+            return 0;
+        v->preview_now = 1;
+        e->gl->nowait = 1;
+        int32_t r = br__gl_draw(e, v);
+        e->gl->nowait = 0;
+        v->preview_now = 0;
+        if (r) v->previewed = 1;
+        return r;
+    }
+    if (v->previewed && v->g) v->g->built = 0;   // (the full picture: its targets made)
+    v->previewed = 0;
     return br__gl_draw(e, v);
 }
 
@@ -8894,17 +9085,36 @@ int32_t br_view_warm(br_engine *e, br_view vh)
     if (e->env_dirty) BR__WANT(BR__P_ENV, 0);
     if (!g->dfg_done) BR__WANT(BR__P_DFG, 0);
 #undef BR__WANT
+    // when any is new, a preview's programs first (see br_draw), the rest
+    // a frame after they are built (time for the preview to be drawn): a
+    // browser's GPU process may compile one at a time, in order, and answer
+    // any question (whether one is done, a uniform's location) only after
+    // everything begun before it
+    b32 fresh = 0;
+    for (int32_t i = 0; i < n && !fresh; i++) {
+        uint64_t key = 0;
+        fresh = !br__issue_find(e, want[i][0], want[i][1], &key);
+    }
+    if (fresh) {
+        br__progent *pp = br__issue(e, BR__P_PREVIEW, 0);
+        br__progent *pc = v->d.to_framebuffer ? br__issue(e, BR__P_COPY, 0) : 0;
+        if ((pp && !br__compiled(e, pp)) || (pc && !br__compiled(e, pc)) || !v->preview_ready) {
+            v->preview_ready = (!pp || br__compiled(e, pp)) && (!pc || br__compiled(e, pc));
+            v->warming = 1;
+            return 0;
+        }
+    }
     for (int32_t i = 0; i < n; i++) br__issue(e, want[i][0], want[i][1]);
     // done when none is still compiling (asked without waiting)
+    // done when none is still compiling (asked without waiting; whether
+    // the driver can say is asked once, not each time: an error query is
+    // a round trip in a browser, which waits there for every compile begun,
+    // and brayer-webgl.js always answers; a driver that cannot: all taken
+    // as done, and the first draw waits)
     int32_t busy = 0;
-    for (int32_t i = 0; i < g->nprogs; i++) {
-        br__progent *pe = &g->progs[i];
-        if (!pe->pend || !pe->prog) continue;
-        int done = 1;
-        g->f.GetProgramiv(pe->prog, BR__GL_COMPLETION_STATUS, &done);
-        busy += !done;
-    }
-    while (g->f.GetError()) {}   // (COMPLETION_STATUS unknown to the driver: taken as done)
+    for (int32_t i = 0; i < g->nprogs; i++)
+        if (g->progs[i].pend && !br__compiled(e, &g->progs[i])) busy++;
+    v->warming = busy > 0;
     if (busy) return 0;
     br__finish_all(e);
     return 1;
@@ -8954,6 +9164,7 @@ int32_t br_gpu_restore(br_engine *e)
     e->ginst_hi = e->nodes.hi;
     e->mats_dirty = 1;
     if (e->keep_env && e->env.kind == BR_ENV_IMAGE) e->env.pixels = e->keep_env;
+    br__env_upload(e);
     br__gl_bake_now(e);
     e->env.pixels = 0;
     e->version++;

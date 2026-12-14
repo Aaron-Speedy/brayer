@@ -57,10 +57,37 @@ async function main() {
     br_log: (p, n) => { const s = new TextDecoder().decode(new Uint8Array(memory.buffer, p, n)); logs.push(s); console.warn('brayer:', s); },
     gallery_image: (p, n) => decode(new Uint8Array(memory.buffer, p, n).slice()),
   };
+  if (q.has('trace')) {   // each program's shaders (their #define lines) and when they were begun
+    const progs = report.programs = [], src = new Map();
+    const ss = env.br_gl_ShaderSource, lp = env.br_gl_LinkProgram, as = env.br_gl_AttachShader;
+    const att = new Map();
+    env.br_gl_ShaderSource = (s, n, ps, pl) => {
+      const m = new DataView(memory.buffer);
+      let t = '';
+      for (let i = 0; i < n; i++)
+        t += new TextDecoder().decode(new Uint8Array(memory.buffer, m.getUint32(ps + 4 * i, true), m.getInt32(pl + 4 * i, true)));
+      src.set(s, t);
+      return ss(s, n, ps, pl);
+    };
+    env.br_gl_AttachShader = (p, s) => { (att.get(p) || att.set(p, []).get(p)).push(s); return as(p, s); };
+    const ge = env.br_gl_GetError;
+    report.syncs = [];
+    env.br_gl_GetError = () => { const a = performance.now(), r = ge(); report.syncs.push([Math.round(a - t0), Math.round(performance.now() - a), new Error().stack.split('\n').slice(2, 5).map(l => l.trim().split(' ')[1]).join('<')]); return r; };
+    env.br_gl_LinkProgram = p => {
+      const sh = (att.get(p) || []).map(s => src.get(s) || '');
+      const defs = sh.map(t => (t.match(/^#define BR_[A-Z_]+ .*$/mg) || []).join(' ')).join(' | ');
+      const body = sh.map(t => t.length).join('+');
+      progs.push({ at: Math.round(performance.now() - t0), defs, bytes: body, ...(q.get('trace') === 'src' ? { src: sh } : {}) });
+      return lp(p);
+    };
+  }
+  // the model's bytes fetched while the module compiles
+  const model = scene === 2 ? fetch('assets/valve.glb').then(r => r.arrayBuffer()) : null;
   const { instance } = await WebAssembly.instantiateStreaming(fetch('build/gallery.wasm'), { env });
   memory = instance.exports.memory;
   x = instance.exports;
   x._initialize();
+  const marks = report.marks = { wasm: Math.round(performance.now() - t0) };
 
   // ---- size: CSS pixels times the device's ratio, capped by the tier
   const auto = !q.has('tier');
@@ -82,6 +109,7 @@ async function main() {
 
   const renderer = (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return gl.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : gl.RENDERER); })();
   if (!x.g_start(scene, w, h, tier)) throw new Error(logs.join('\n') || 'brayer could not start');
+  marks.start = Math.round(performance.now() - t0);
   const showTier = () => {
     report.tier = TIERS[tier].name;
     $('#tier').value = auto ? 'auto' : String(tier);
@@ -111,8 +139,7 @@ async function main() {
   }
   let ready = 0;
   if (scene === 2) {
-    const r = await fetch('assets/valve.glb');
-    const b = new Uint8Array(await r.arrayBuffer());
+    const b = new Uint8Array(await model);
     const p = x.g_buf(b.length);
     new Uint8Array(memory.buffer, p, b.length).set(b);
     if (!x.g_gltf(p, b.length)) throw new Error('the model could not be loaded: ' + logs.join('; '));
@@ -189,17 +216,22 @@ async function main() {
     const [nw, nh] = size();
     if (nw !== w || nh !== h) { w = nw, h = nh; canvas.width = w, canvas.height = h; x.g_resize(w, h); }
     if (!ready) {
-      if (!warmT) warmT = performance.now();
+      if (!warmT) { warmT = performance.now(); marks.warm0 = Math.round(warmT - t0); }
       ready = x.g_warm();
-      status(ready ? '' : 'Compiling shaders…');
-      if (!ready) return;
+      if (ready && !report.warm) report.warm = performance.now() - t0;
+      // while the programs compile, brayer draws a preview (simple
+      // shading, no effects) once its own few are built
+      status(ready || report.first ? '' : 'Compiling shaders…');
+      $('#preview').hidden = ready || !report.first;
     }
     const t = ms / 1000;
     if (q.has('turn')) x.g_orbit(0.003, 0, 1);   // a turntable (and every frame drawn: for measuring)
-    if (x.g_wake() > t) { last = 0; return; }
+    if (ready && x.g_wake() > t) { last = 0; return; }
     if (!x.g_frame(t)) return;
     if (!report.first) { report.first = performance.now() - t0; report.ready = true; }
+    if (ready && !report.full) report.full = performance.now() - t0;
     place();
+    if (!ready) return;   // (preview frames are not timed)
     // frame times while drawing every frame; slow ones step the tier down
     if (last) {
       const dt = ms - last;
@@ -236,7 +268,7 @@ async function selftest() {
   while (!report.error && !(report.ready && report.imagesDone >= report.images && report.frames.length >= 10) &&
          performance.now() - t0 < 60000) await new Promise(r => setTimeout(r, 100));
   await fetch('/gallery', { method: 'POST', body: JSON.stringify({ scene, name: SCENES[scene].name, error: report.error,
-    ready: report.ready, first: report.first, frames: report.frames.length, logs: report.logs, tier: report.tier }) });
+    ready: report.ready, first: report.first, full: report.full, frames: report.frames.length, logs: report.logs, tier: report.tier }) });
   if (scene + 1 < SCENES.length) location.search = `?scene=${scene + 1}&report&turn`;
   else fetch('/done', { method: 'POST', body: '{}' });
 }

@@ -64,7 +64,8 @@ async function picture(s, without) {
   const t0 = performance.now();
   if (!d.x.demo_start(s, W, H, 0) || !d.x.demo_gpu()) return { d, canvas, px: null };
   if (!q.has('nowarm')) while (!d.x.demo_warm()) await nextFrame();
-  const px = new Uint8Array(d.memory().buffer, d.x.demo_shot(), W * H * 4).slice();
+  const at = d.x.demo_shot();  // first: the read may grow memory and detach the old buffer
+  const px = new Uint8Array(d.memory().buffer, at, W * H * 4).slice();
   return { d, canvas, px, first: performance.now() - t0 };
 }
 const drop = p => { p.d.gl.getExtension('WEBGL_lose_context')?.loseContext(); p.canvas.remove(); };
@@ -137,7 +138,8 @@ async function test() {
     lc.restoreContext();
     await restored;
     const back = p.d.x.demo_restore();
-    const px = back ? new Uint8Array(p.d.memory().buffer, p.d.x.demo_shot(), W * H * 4).slice() : null;
+    const at = back ? p.d.x.demo_shot() : 0;
+    const px = back ? new Uint8Array(p.d.memory().buffer, at, W * H * 4).slice() : null;
     out.variants.push({ kind: 'lost', name, back, drewLost, worst: px ? worst(px, shots[s]) : 999 });
     drop(p);
   }
@@ -148,7 +150,8 @@ async function test() {
   document.body.append(canvas);
   const d = await load(canvas);
   d.x.demo_start(0, W, H, 1);
-  const view = new Uint8Array(d.memory().buffer, d.x.demo_shot(), W * H * 4).slice();
+  const at = d.x.demo_shot();
+  const view = new Uint8Array(d.memory().buffer, at, W * H * 4).slice();
   const shown = new Uint8Array(W * H * 4);
   d.gl.bindFramebuffer(d.gl.FRAMEBUFFER, null);
   d.gl.readPixels(0, 0, W, H, d.gl.RGBA, d.gl.UNSIGNED_BYTE, shown);

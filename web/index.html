@@ -22,6 +22,8 @@
   #picked { color: #e8b923; min-height: 1.4em; font-size: 14px; }
   #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 16px; border-radius: 8px;
             background: #000a; max-width: 80vw; text-align: center; }
+  #preview { position: fixed; right: 12px; top: 52px; padding: 3px 9px; border-radius: 12px; font-size: 12px;
+             background: #000a; color: #c6c9ce; }
   .label { position: fixed; left: 0; top: 0; padding: 2px 7px; border-radius: 5px; font: 600 12px system-ui, sans-serif;
            background: #101216c8; border: 1px solid #ffffff30; white-space: nowrap; pointer-events: none; will-change: transform; }
   .label.alarm { color: #ff8a70; border-color: #ff5a3c; }
@@ -39,6 +41,7 @@
   <div id="stats"></div>
 </footer>
 <div id="status" hidden></div>
+<div id="preview" hidden>Preview: shaders still compiling</div>
 <script src="brayer-webgl.js"></script>
 <script src="gallery.js"></script>
 </body>

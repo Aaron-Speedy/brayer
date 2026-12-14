@@ -80,7 +80,7 @@ static void shoot(br_engine *e, br_view v, double t, uint8_t *px)
     br_view_read(e, v, px);
 }
 
-static uint8_t px[W * H * 4], px2[W * H * 4];
+static uint8_t px[W * H * 4], px2[W * H * 4], pv[W * H * 4];
 
 static void test_spheres(void)
 {
@@ -453,10 +453,12 @@ static void test_async_read(void)
            drawn, shown, tail, worst_begin * 1e3, worst_miss * 1e3);
     // (GLES3: a read is begun and ended in the same call, so nothing is
     // left to arrive after the loop)
-    // (three in four, not nine in ten: on a loaded machine the process is
-    // preempted mid-loop and a picture or two of each stall is replaced
-    // before it is asked for)
-    CHECK(drawn > 0 && shown >= drawn * 3 / 4 && (tail >= 1 || BR__ES) && (!memcmp(got, ref_a, sizeof got) || BR__ES),
+    // (one in two, not nine in ten: on a loaded machine the process is
+    // preempted mid-loop, and pictures finished meanwhile are replaced by
+    // newer ones before they are asked for; with load 28 on 8 threads,
+    // 71% were shown. A br_draw that did not wait its turn draws many
+    // times more pictures than the GPU finishes)
+    CHECK(drawn > 0 && shown >= drawn / 2 && (tail >= 1 || BR__ES) && (!memcmp(got, ref_a, sizeof got) || BR__ES),
           "drawn pictures shown, the last one last (%d drawn, %d + %d shown)", drawn, shown, tail);
     // (begin and a miss can take a millisecond or two here: the driver
     // holding back a loop this far ahead of the GPU, as at a buffer swap)
@@ -1030,10 +1032,14 @@ static void test_warm(void)
         br_view v = br_view_make(e, &(br_viewdesc){.width = W, .height = H, .features = k[i].feat});
         br_view_set_camera(e, v, &(br_camera){.position = {1.5f, 2.6f, 5.5f}, .target = {0, 0.4f, 0}}, 0);
         double t0 = br_hostclock(0);
-        int polls = 1;
-        while (!br_view_warm(e, v) && br_hostclock(0) - t0 < 20) polls++;
-        int32_t n0 = e->gl->nprogs;
+        int polls = 1, previews = 0;
+        // drawn while warming: a preview, once its own programs are built
         br_update(e, 0.3);
+        while (!br_view_warm(e, v) && br_hostclock(0) - t0 < 20) {
+            polls++;
+            if (br_draw(e, v) && !previews++) br_view_read(e, v, pv);
+        }
+        int32_t n0 = e->gl->nprogs;
         br_draw(e, v);
         br_view_read(e, v, px);
         br_arena b = br_newarena(1 << 24);   // the same, unwarmed
@@ -1045,6 +1051,12 @@ static void test_warm(void)
         br_draw(f, w);
         br_view_read(f, w, px2);
         CHECK(!memcmp(px, px2, sizeof px), "warmed and unwarmed pictures differ");
+        // the preview: the same scene (near the full picture), not it
+        double dsum = 0;
+        for (int j = 0; j < W * H * 4; j++) dsum += abs((int)pv[j] - (int)px[j]);
+        dsum /= W * H * 4;
+        printf("  preview: %d drawn while warming, mean %.1f of 255 from the full picture\n", previews, dsum);
+        CHECK(previews >= 1 && dsum > 0.5 && dsum < 25, "preview: %d drawn, mean difference %.1f", previews, dsum);
         br_free(f);
         br_freechain(&b);
         printf("  warm: %d programs in %.0f ms (%d polls); the first picture built %d more\n", n0,

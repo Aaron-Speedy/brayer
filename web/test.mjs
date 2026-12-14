@@ -199,8 +199,10 @@ for (const b of browsers) {
   try { process.kill(-current.proc.pid, 'SIGKILL'); } catch {}
   ok(!gal.error, `${b}: ${gal.error}`);
   for (const g of current.gallery) {
-    ok(!g.error && g.ready && g.frames >= 10 && g.logs.length === 0, `${b} gallery ${g.name}: ${g.error || ''} ready ${g.ready}, ${g.frames} frames, ${g.logs.join(' | ')}`);
-    console.log(`  gallery: ${g.name.padEnd(14)} first picture ${(g.first / 1000).toFixed(2)} s at ${g.tier}${g.error ? ', ' + g.error : ''}`);
+    ok(!g.error && g.ready && g.full >= g.first && g.frames >= 10 && g.logs.length === 0,
+       `${b} gallery ${g.name}: ${g.error || ''} ready ${g.ready}, ${g.frames} frames, ${g.logs.join(' | ')}`);
+    console.log(`  gallery: ${g.name.padEnd(14)} first picture ${(g.first / 1000).toFixed(2)} s` +
+      `${g.full > g.first ? ` (a preview; the full one at ${(g.full / 1000).toFixed(2)} s)` : ''} at ${g.tier}${g.error ? ', ' + g.error : ''}`);
   }
   ok(current.gallery.length === 5, `${b}: gallery: ${current.gallery.length} of 5 scenes`);
 }

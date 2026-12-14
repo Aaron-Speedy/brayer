@@ -8,6 +8,7 @@ layout(location = 0) out vec4 o_color;
 layout(binding = 4) uniform sampler2D br_depth;
 uniform float u_radius;
 uniform vec2 u_src_px;   // 1 / the depth texture's size
+uniform int u_samples;   // NS: a uniform, so compilers keep the loop (unrolled, it compiled 2x slower)
 
 // Depth, filtered: planes stay planes. (GLSL ES 3.00: depth textures are
 // not filterable, so the four texels are read and mixed here.)
@@ -61,7 +62,7 @@ void main()
     float radius = u_radius;
     float occ = 0.0;
     const int NS = 8;
-    for (int i = 0; i < NS; i++) {
+    for (int i = 0; i < u_samples; i++) {
         float f = (float(i) + 0.5) / float(NS);
         float a = float(i) * 2.39996323;
         float up = sqrt(f), side = sqrt(1.0 - f);

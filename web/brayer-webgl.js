@@ -60,6 +60,7 @@ function brayerWebGL(gl, memory, options) {
 
   // the name table: GL name -> {o: the WebGL object, ...}
   const names = [null];
+  const sampleCounts = {};   // renderbuffer formats: the sample counts the browser takes
   const make = o => { names.push({ o }); return names.length - 1; };
   const obj = n => (n && names[n] ? names[n].o : null);
   const drop = n => { if (n && names[n]) names[n] = null; };
@@ -265,7 +266,10 @@ function brayerWebGL(gl, memory, options) {
     br_gl_DeleteFramebuffers: (n, p) => del(n, p, o => gl.deleteFramebuffer(o)),
     br_gl_CreateRenderbuffers: (n, p) => gen(n, p, () => gl.createRenderbuffer()),
     br_gl_NamedRenderbufferStorageMultisample: (r, samples, fmt, w, h) => {
-      const most = gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES);
+      // (asked once a format: a query waits for everything the GPU
+      // process has queued, compiles included)
+      if (!(fmt in sampleCounts)) sampleCounts[fmt] = gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES);
+      const most = sampleCounts[fmt];
       gl.bindRenderbuffer(gl.RENDERBUFFER, obj(r));
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Math.min(samples, most && most.length ? most[0] : 0), fmt, w, h);
     },
